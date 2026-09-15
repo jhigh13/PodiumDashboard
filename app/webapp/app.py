@@ -1638,6 +1638,24 @@ def create_app() -> FastAPI:
     def _sport_norm(value: str | None) -> str:
         return (value or "").strip().lower()
 
+    def _sport_canon(value: str | None) -> str:
+        """Map any sport spelling to the canonical bike/run/swim token.
+
+        TP, FIT session messages, and our own forms all use different words for
+        the same sport ("cycling", "ride", "Bike"). Export code branches on the
+        sport, so it must compare against a single canonical value — otherwise a
+        ride labelled "cycling" silently falls through to the run/swim branch and
+        the INSCYD "value" column gets m/s instead of watts.
+        """
+        s = _sport_norm(value)
+        if s in {"bike", "cycling", "cycle", "ride", "riding", "biking", "virtualride", "virtual_ride"}:
+            return "bike"
+        if s in {"run", "running", "trailrun", "trail_run", "virtualrun", "virtual_run"}:
+            return "run"
+        if s in {"swim", "swimming", "openwaterswim", "open_water_swimming"}:
+            return "swim"
+        return s
+
     def _sport_matches(workout_sport: str | None, desired: str) -> bool:
         ws = _sport_norm(workout_sport)
         d = _sport_norm(desired)
@@ -2454,7 +2472,7 @@ def create_app() -> FastAPI:
             ch_name = (channels[idx_time] or "").strip().lower().replace(" ", "")
             time_is_ms = "millisecond" in ch_name
 
-        sport_norm = _sport_norm(sport) or "run"
+        sport_norm = _sport_canon(sport) or "run"
 
         buf = io.StringIO()
         writer = csv.writer(buf)
@@ -2578,8 +2596,18 @@ def create_app() -> FastAPI:
             ch_name = (channels[idx_time] or "").strip().lower().replace(" ", "")
             time_is_ms = "millisecond" in ch_name
 
-        sport_norm = _sport_norm(sport) or "run"
+        sport_norm = _sport_canon(sport) or "run"
         is_bike = sport_norm == "bike"
+
+        # A bike export whose column B is all zeros is useless to INSCYD, so fail
+        # loudly rather than handing back a file that looks fine until it's opened.
+        if is_bike and idx_power is None:
+            raise HTTPException(
+                status_code=400,
+                detail="This workout has no power channel — an INSCYD bike export needs watts "
+                       "in the value column. Use a file recorded with a power meter, or export "
+                       "it as run/swim to get speed instead.",
+            )
 
         # 32 fixed lab variable names for columns C (3) through AH (34)
         LAB_VARS = [
@@ -3102,7 +3130,13 @@ def create_app() -> FastAPI:
             ).scalars().first()
             ath = s.get(Athlete, int(target_athlete_id))
 
-        cached = get_cached_timeseries(tp_workout_id) if tp_workout_id.startswith("manual_") else None
+        # Manual uploads are always cached; TP workouts may be too. Reading the
+        # cache for both means a picked ride reports its real channels instead of
+        # looking power-less just because it didn't come from an upload.
+        try:
+            cached = get_cached_timeseries(tp_workout_id)
+        except Exception:
+            cached = None
         channels: list[str] = []
         n_records = 0
         avg_power = None
@@ -3136,13 +3170,15 @@ def create_app() -> FastAPI:
             "loaded": {
                 "label": label or tp_workout_id,
                 "label_url": quote_plus(label or tp_workout_id),
-                "sport": sport or (wrow.sport if wrow else "bike"),
+                "sport": _sport_canon(sport) or _sport_canon(wrow.sport if wrow else "") or "bike",
                 "n_records": n_records,
                 "duration_hms": dur_hms,
                 "channels": channels,
                 "avg_power": avg_power,
                 "max_power": max_power,
-                "has_power": has_power,
+                # Unknown (nothing cached yet) must not read as "no power" —
+                # the export endpoint itself rejects a power-less bike file.
+                "has_power": has_power or cached is None,
                 "target_athlete_id": int(target_athlete_id),
                 "tp_workout_id": tp_workout_id,
                 "athlete_short": _athlete_short_name(ath.name if ath else ""),
@@ -3212,7 +3248,13 @@ def create_app() -> FastAPI:
         if not data_rows:
             return HTMLResponse("<div class='muted'>FIT file parsed but contained no time-series records.</div>")
 
-        # Workout date + sport from FIT session
+        # Workout date from the FIT session; sport comes from the form.
+        # The coach's Sport selection is authoritative — it decides whether the
+        # INSCYD "value" column holds watts (bike) or m/s (run/swim). The FIT
+        # session sport is only a fallback: multisport/triathlon files report the
+        # *first* leg's sport (often swim), which used to silently override a
+        # deliberate "Bike" choice and emit speed in column B.
+        sport = _sport_canon(sport)
         workout_date = date.today()
         try:
             import fitparse
@@ -3222,15 +3264,14 @@ def create_app() -> FastAPI:
                 start_ts = sessions[0].get_value("start_time")
                 if start_ts and hasattr(start_ts, "date"):
                     workout_date = start_ts.date()
-                fit_sport_raw = str(sessions[0].get_value("sport") or "").lower()
-                if fit_sport_raw in ("cycling", "bike", "biking"):
-                    sport = "bike"
-                elif fit_sport_raw in ("swimming", "swim"):
-                    sport = "swim"
-                elif fit_sport_raw in ("running", "run"):
-                    sport = "run"
+                if sport not in ("bike", "run", "swim"):
+                    fit_sport = _sport_canon(str(sessions[0].get_value("sport") or ""))
+                    if fit_sport in ("bike", "run", "swim"):
+                        sport = fit_sport
         except Exception:
             pass
+        if sport not in ("bike", "run", "swim"):
+            sport = "bike"
 
         digest = hashlib.sha256(content).hexdigest()[:14]
         workout_id = f"manual_{digest}"
