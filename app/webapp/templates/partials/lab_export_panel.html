@@ -55,18 +55,32 @@
           hx-swap="innerHTML"
           style="display:flex; gap:10px; flex-wrap:wrap; align-items:end;">
       <input type="hidden" name="target_athlete_id" value="{{ target_athlete_id }}">
+
+      {# Date range — changing either bound re-queries the workout list in place. #}
+      <div>
+        <label for="lab-date-from">From</label>
+        <input id="lab-date-from" name="date_from" type="date" value="{{ date_from }}"
+               hx-get="/partials/lab_export_workout_options"
+               hx-target="#lab-workout-options"
+               hx-swap="innerHTML"
+               hx-include="closest form"
+               hx-trigger="change">
+      </div>
+      <div>
+        <label for="lab-date-to">To</label>
+        <input id="lab-date-to" name="date_to" type="date" value="{{ date_to }}"
+               hx-get="/partials/lab_export_workout_options"
+               hx-target="#lab-workout-options"
+               hx-swap="innerHTML"
+               hx-include="closest form"
+               hx-trigger="change">
+      </div>
+
       <div style="flex:1; min-width:340px;">
         <label for="lab-existing-wid">Workout</label>
-        <select id="lab-existing-wid" name="tp_workout_id">
-          {% if not workouts %}
-            <option value="">— No workouts found —</option>
-          {% else %}
-            <option value="">— Pick a workout —</option>
-            {% for w in workouts %}
-              <option value="{{ w.workout_id }}" data-sport="{{ w.sport }}">{{ w.label }}</option>
-            {% endfor %}
-          {% endif %}
-        </select>
+        <div id="lab-workout-options">
+          {% include "partials/lab_export_workout_options.html" %}
+        </div>
       </div>
       <div>
         <label for="lab-pick-sport">Sport</label>
@@ -78,9 +92,11 @@
       </div>
       <button class="btn primary" type="submit">Load</button>
     </form>
-    <div class="muted" style="font-size:11px; margin-top:6px;">
-      Shows the most recent {{ workouts|length if workouts else 0 }} workouts
-      (manual uploads + TP, last 180 days).
+    <div style="margin-top:6px; display:flex; gap:8px; flex-wrap:wrap;">
+      {% for label, days in [('30d', 30), ('90d', 90), ('180d', 180), ('1y', 365), ('All', 3650)] %}
+        <button type="button" class="btn" data-lab-range-days="{{ days }}"
+                style="font-size:11px; padding:2px 8px;">{{ label }}</button>
+      {% endfor %}
     </div>
   </div>
 
@@ -93,19 +109,44 @@
 </div>
 
 <script>
-  // Auto-fill the pick-sport dropdown to match the selected workout's sport.
   (function () {
-    const sel = document.getElementById('lab-existing-wid');
-    const sport = document.getElementById('lab-pick-sport');
-    if (sel && sport) {
-      sel.addEventListener('change', function () {
-        const opt = sel.options[sel.selectedIndex];
-        if (opt && opt.dataset && opt.dataset.sport) {
-          for (const o of sport.options) {
-            if (o.value === opt.dataset.sport) { sport.value = opt.dataset.sport; break; }
-          }
-        }
-      });
+    const pick = document.getElementById('lab-pick');
+    if (!pick) return;
+
+    // Today as the server sees it, so the quick-range presets agree with the
+    // workouts the server will actually return.
+    const TODAY = "{{ date_to }}";
+
+    function isoDaysBefore(isoDate, days) {
+      const d = new Date(isoDate + 'T00:00:00');
+      d.setDate(d.getDate() - days);
+      return d.toISOString().slice(0, 10);
     }
+
+    // Delegated: the workout <select> is swapped out whenever the range changes,
+    // so a listener bound directly to it would not survive.
+    pick.addEventListener('change', function (ev) {
+      const sel = ev.target;
+      if (!sel || sel.id !== 'lab-existing-wid') return;
+      const sport = document.getElementById('lab-pick-sport');
+      const opt = sel.options[sel.selectedIndex];
+      if (!sport || !opt || !opt.dataset || !opt.dataset.sport) return;
+      for (const o of sport.options) {
+        if (o.value === opt.dataset.sport) { sport.value = o.value; break; }
+      }
+    });
+
+    // Quick-range presets fill both date inputs, then let HTMX refresh the list.
+    pick.addEventListener('click', function (ev) {
+      const btn = ev.target.closest('[data-lab-range-days]');
+      if (!btn) return;
+      ev.preventDefault();
+      const from = document.getElementById('lab-date-from');
+      const to = document.getElementById('lab-date-to');
+      if (!from || !to) return;
+      from.value = isoDaysBefore(TODAY, parseInt(btn.dataset.labRangeDays, 10));
+      to.value = TODAY;
+      if (window.htmx) htmx.trigger(from, 'change');
+    });
   })();
 </script>

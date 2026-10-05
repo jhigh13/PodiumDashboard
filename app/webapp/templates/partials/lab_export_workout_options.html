@@ -1,0 +1,16 @@
+{# Workout <select> for the Lab Export picker, swapped in on its own whenever the
+   date range changes. `workouts` is the list from _lab_workouts_for_athlete(). #}
+<select id="lab-existing-wid" name="tp_workout_id" style="width:100%;">
+  {% if not workouts %}
+    <option value="">— No workouts in this date range —</option>
+  {% else %}
+    <option value="">— Pick a workout —</option>
+    {% for w in workouts %}
+      <option value="{{ w.workout_id }}" data-sport="{{ w.sport }}">{{ w.label }}</option>
+    {% endfor %}
+  {% endif %}
+</select>
+<div class="muted" style="font-size:11px; margin-top:4px;">
+  {{ workouts|length if workouts else 0 }} workout{{ '' if (workouts|length) == 1 else 's' }}
+  in range (manual uploads + TP).
+</div>

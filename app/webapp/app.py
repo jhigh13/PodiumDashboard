@@ -1988,6 +1988,119 @@ def create_app() -> FastAPI:
         """
         return normalize_timeseries_rows(payload)
 
+    # A pause longer than this splits the recording into separate segments.
+    TRIM_GAP_SECONDS = 60.0
+
+    def _parse_lab_series(payload: dict, is_bike: bool) -> tuple[list, bool]:
+        """Parse a timeseries payload into the rows the lab export writes.
+
+        Returns (parsed, has_power) where each parsed row is
+        (t_sec, value, speed, power, sensors) — value being watts for bike and
+        m/s otherwise. The Lab Export chart previews the same rows the download
+        writes, so what the coach trims on is what they get.
+        """
+        channels, rows = _extract_channels_payload(payload)
+        if not rows:
+            return [], False
+
+        idx_time = _find_channel_index(channels, {"millisecondoffset", "time", "seconds", "sec", "elapsedtime", "elapsedseconds"})
+        idx_speed = _find_channel_index(channels, {"speed", "velocity", "vel"})
+        idx_power = _find_channel_index(channels, {"power", "watts", "w"})
+        idx_hr = _find_channel_index(channels, {"heartrate", "hr"})
+        idx_cadence = _find_channel_index(channels, {"cadence"})
+        idx_elevation = _find_channel_index(channels, {"elevation", "altitude", "alt"})
+
+        time_is_ms = False
+        if idx_time is not None:
+            ch_name = (channels[idx_time] or "").strip().lower().replace(" ", "")
+            time_is_ms = "millisecond" in ch_name
+
+        def _num(row, idx):
+            if idx is None or idx >= len(row):
+                return None
+            v = row[idx]
+            if v is None:
+                return None
+            try:
+                return float(v)
+            except (ValueError, TypeError):
+                return None
+
+        parsed = []
+        for r in rows:
+            t_sec = None
+            if idx_time is not None and idx_time < len(r):
+                try:
+                    raw_t = float(r[idx_time])
+                    t_sec = raw_t / 1000.0 if time_is_ms else raw_t
+                except Exception:
+                    pass
+
+            speed = _num(r, idx_speed) or 0.0
+            power = _num(r, idx_power) or 0.0
+            value = power if is_bike else speed
+
+            if is_bike:
+                sensors = [_num(r, idx_speed), _num(r, idx_hr), _num(r, idx_cadence), _num(r, idx_elevation)]
+            else:
+                sensors = [_num(r, idx_hr), _num(r, idx_cadence), _num(r, idx_elevation)]
+
+            parsed.append((t_sec, value, speed, power, sensors))
+
+        return parsed, idx_power is not None
+
+    def _auto_trim(parsed: list, is_bike: bool) -> list:
+        """Reduce a parsed time series to the active part of the session.
+
+        `parsed` rows are (t_sec, value, speed, power, sensors).
+
+        Two steps:
+          1. Split at recording gaps > TRIM_GAP_SECONDS and keep the *longest*
+             segment. The old code instead walked to the last gap in the file and
+             started there, so a pause near the end (rolling to the car, a stopped
+             head unit) left only the trailing fragment — a ride could collapse to
+             a handful of zero-power rows.
+          2. Inside that segment, drop leading and trailing dead time.
+
+        Never returns empty: if the chosen segment has no movement at all the
+        segment is returned untrimmed, so the caller still gets data to look at.
+        """
+        if not parsed:
+            return parsed
+
+        # 1. Split on gaps.
+        bounds: list[tuple[int, int]] = []
+        seg_start = 0
+        for i in range(1, len(parsed)):
+            prev_t, cur_t = parsed[i - 1][0], parsed[i][0]
+            if prev_t is not None and cur_t is not None and (cur_t - prev_t) > TRIM_GAP_SECONDS:
+                bounds.append((seg_start, i))
+                seg_start = i
+        bounds.append((seg_start, len(parsed)))
+
+        def _span(b: tuple[int, int]) -> float:
+            lo, hi = b
+            t0, t1 = parsed[lo][0], parsed[hi - 1][0]
+            if t0 is not None and t1 is not None:
+                return t1 - t0
+            return float(hi - lo)
+
+        lo, hi = max(bounds, key=_span)
+        seg = parsed[lo:hi]
+
+        # 2. Trim dead time at each end. A bike counts as moving on power *or*
+        #    speed so a trainer effort with no wheel speed isn't thrown away.
+        def _moving(row) -> bool:
+            return (row[3] > 0 or row[2] > 0) if is_bike else row[2] > 0
+
+        s = 0
+        while s < len(seg) and not _moving(seg[s]):
+            s += 1
+        e = len(seg) - 1
+        while e >= s and not _moving(seg[e]):
+            e -= 1
+        return seg[s:e + 1] if s <= e else seg
+
     def _find_channel_index(channels: list[str], candidates: set[str]) -> int | None:
         if not channels:
             return None
@@ -2584,24 +2697,14 @@ def create_app() -> FastAPI:
         if not rows:
             raise HTTPException(status_code=404, detail="No timeseries data in this workout")
 
-        idx_time = _find_channel_index(channels, {"millisecondoffset", "time", "seconds", "sec", "elapsedtime", "elapsedseconds"})
-        idx_speed = _find_channel_index(channels, {"speed", "velocity", "vel"})
-        idx_power = _find_channel_index(channels, {"power", "watts", "w"})
-        idx_hr = _find_channel_index(channels, {"heartrate", "hr"})
-        idx_cadence = _find_channel_index(channels, {"cadence"})
-        idx_elevation = _find_channel_index(channels, {"elevation", "altitude", "alt"})
-
-        time_is_ms = False
-        if idx_time is not None:
-            ch_name = (channels[idx_time] or "").strip().lower().replace(" ", "")
-            time_is_ms = "millisecond" in ch_name
-
         sport_norm = _sport_canon(sport) or "run"
         is_bike = sport_norm == "bike"
 
+        parsed, has_power_channel = _parse_lab_series(payload, is_bike)
+
         # A bike export whose column B is all zeros is useless to INSCYD, so fail
         # loudly rather than handing back a file that looks fine until it's opened.
-        if is_bike and idx_power is None:
+        if is_bike and not has_power_channel:
             raise HTTPException(
                 status_code=400,
                 detail="This workout has no power channel — an INSCYD bike export needs watts "
@@ -2646,40 +2749,6 @@ def create_app() -> FastAPI:
         for cell in ws[2]:
             cell.font = red_font
 
-        # Helper
-        def _num(row, idx):
-            if idx is None or idx >= len(row):
-                return None
-            v = row[idx]
-            if v is None:
-                return None
-            try:
-                return float(v)
-            except (ValueError, TypeError):
-                return None
-
-        # Build parsed rows (for optional trimming)
-        parsed = []
-        for r in rows:
-            t_sec = None
-            if idx_time is not None and idx_time < len(r):
-                try:
-                    raw_t = float(r[idx_time])
-                    t_sec = raw_t / 1000.0 if time_is_ms else raw_t
-                except Exception:
-                    pass
-
-            speed = _num(r, idx_speed) or 0.0
-            power = _num(r, idx_power) or 0.0
-            value = power if is_bike else speed
-
-            if is_bike:
-                sensors = [_num(r, idx_speed), _num(r, idx_hr), _num(r, idx_cadence), _num(r, idx_elevation)]
-            else:
-                sensors = [_num(r, idx_hr), _num(r, idx_cadence), _num(r, idx_elevation)]
-
-            parsed.append((t_sec, value, speed, power, sensors))
-
         # ── Time-window filter (from chart zoom) ────────────────────
         if t_start is not None or t_end is not None:
             lo = t_start if t_start is not None else float('-inf')
@@ -2688,35 +2757,7 @@ def create_app() -> FastAPI:
                       if t is not None and lo <= t <= hi]
 
         if trimmed and parsed:
-            # Trim leading dead time: skip until speed > 0
-            start = 0
-            for i, (t, val, spd, pwr, sn) in enumerate(parsed):
-                if spd > 0:
-                    start = i
-                    break
-
-            # If there's a large time gap (>60 s) after initial movement,
-            # the real race starts after the last big gap.
-            for i in range(start + 1, len(parsed)):
-                prev_t = parsed[i - 1][0]
-                cur_t = parsed[i][0]
-                if prev_t is not None and cur_t is not None and (cur_t - prev_t) > 60:
-                    start = i
-
-            # Trim trailing dead time (scan from end)
-            end = len(parsed) - 1
-            if is_bike:
-                for i in range(len(parsed) - 1, start - 1, -1):
-                    if parsed[i][2] > 0 or parsed[i][3] > 0:
-                        end = i
-                        break
-            else:
-                for i in range(len(parsed) - 1, start - 1, -1):
-                    if parsed[i][2] > 0:
-                        end = i
-                        break
-
-            parsed = parsed[start:end + 1]
+            parsed = _auto_trim(parsed, is_bike)
 
         # Reset time to start at 0 whenever any filtering was applied
         if (trimmed or t_start is not None or t_end is not None) and parsed:
@@ -3081,16 +3122,36 @@ def create_app() -> FastAPI:
 
     # ── Lab Export tab ────────────────────────────────────────────────────────
 
-    def _lab_workouts_for_athlete(athlete_id: int, limit: int = 60) -> list[dict]:
-        """List recent workouts for the athlete (manual uploads + TP), most recent first."""
-        cutoff = get_effective_today() - timedelta(days=180)
+    # Default lookback for the Lab Export workout picker when no range is chosen.
+    LAB_PICKER_DEFAULT_DAYS = 180
+
+    def _lab_picker_default_range() -> tuple[date, date]:
+        today = get_effective_today()
+        return today - timedelta(days=LAB_PICKER_DEFAULT_DAYS), today
+
+    def _lab_workouts_for_athlete(
+        athlete_id: int,
+        date_from: date | None = None,
+        date_to: date | None = None,
+        limit: int = 300,
+    ) -> list[dict]:
+        """List the athlete's workouts (manual uploads + TP) in a date range, newest first.
+
+        With no range given, falls back to the default lookback window so the
+        picker behaves as it always did. Either bound may be given on its own.
+        """
+        default_from, default_to = _lab_picker_default_range()
+        if date_from is None and date_to is None:
+            date_from, date_to = default_from, default_to
+
         with get_session() as s:
+            stmt = select(Workout).where(Workout.athlete_id == int(athlete_id))
+            if date_from is not None:
+                stmt = stmt.where(Workout.date >= date_from)
+            if date_to is not None:
+                stmt = stmt.where(Workout.date <= date_to)
             rows = s.execute(
-                select(Workout)
-                .where(Workout.athlete_id == int(athlete_id))
-                .where(Workout.date >= cutoff)
-                .order_by(Workout.date.desc())
-                .limit(limit)
+                stmt.order_by(Workout.date.desc()).limit(limit)
             ).scalars().all()
         out: list[dict] = []
         for w in rows:
@@ -3120,6 +3181,63 @@ def create_app() -> FastAPI:
             return parts[0]
         return ""
 
+    def _lab_chart(payload: dict | None, is_bike: bool):
+        """Build the Lab Export preview chart plus the auto-trim window.
+
+        Returns (fig_json, trim_start_s, trim_end_s, trim_records). The chart is
+        downsampled for the browser, but the trim window is computed on the full
+        series with the same _auto_trim() the download uses, so the shaded region
+        is exactly what "trimmed" will keep.
+        """
+        if not payload:
+            return None, None, None, None
+
+        parsed, _has_power = _parse_lab_series(payload, is_bike)
+        if not parsed:
+            return None, None, None, None
+
+        kept = _auto_trim(parsed, is_bike)
+        trim_start = kept[0][0] if kept else None
+        trim_end = kept[-1][0] if kept else None
+
+        # Downsample for the browser; a 3000-point ride draws fine, a 6-hour
+        # one-second recording does not.
+        max_points = 1500
+        stride = max(1, int(math.ceil(len(parsed) / max_points)))
+        xs: list[float] = []
+        ys: list[float | None] = []
+        for i in range(0, len(parsed), stride):
+            t_sec, value, _spd, _pwr, _sn = parsed[i]
+            xs.append((t_sec if t_sec is not None else float(i)) / 60.0)
+            ys.append(value)
+
+        import plotly.graph_objects as go
+
+        fig = go.Figure()
+        if is_bike:
+            fig.add_trace(go.Scatter(x=xs, y=ys, mode="lines", name="Power",
+                                     line=dict(color="#B7410E", width=1.4)))
+            fig.update_yaxes(title_text="Power (W)")
+        else:
+            fig.add_trace(go.Scatter(x=xs, y=ys, mode="lines", name="Speed",
+                                     line=dict(color="#2563eb", width=1.4)))
+            fig.update_yaxes(title_text="Speed (m/s)")
+
+        # Shade what auto-trim would drop at each end.
+        if trim_start is not None and trim_end is not None and xs:
+            for x0, x1 in ((xs[0], trim_start / 60.0), (trim_end / 60.0, xs[-1])):
+                if x1 > x0:
+                    fig.add_vrect(x0=x0, x1=x1, fillcolor="#94a3b8", opacity=0.22,
+                                  line_width=0, layer="below")
+
+        fig.update_xaxes(title_text="Minutes")
+        fig.update_layout(
+            height=280,
+            margin=dict(l=55, r=20, t=10, b=40),
+            showlegend=False,
+        )
+        return fig.to_json(), trim_start, trim_end, len(kept)
+
     def _build_lab_loaded_ctx(target_athlete_id: int, tp_workout_id: str, sport: str) -> dict:
         """Build the context dict for lab_export_loaded.html."""
         from urllib.parse import quote_plus
@@ -3137,6 +3255,16 @@ def create_app() -> FastAPI:
             cached = get_cached_timeseries(tp_workout_id)
         except Exception:
             cached = None
+        # Not cached and it came from TP — pull it now. The download would fetch
+        # the same payload anyway, and having it here lets us draw the chart.
+        if cached is None and not tp_workout_id.startswith("manual_") and ath and ath.tp_athlete_id:
+            try:
+                cached = fetch_timeseries_cached(
+                    get_api(int(target_athlete_id)), tp_workout_id, int(ath.tp_athlete_id)
+                )
+            except Exception:
+                cached = None
+
         channels: list[str] = []
         n_records = 0
         avg_power = None
@@ -3166,11 +3294,14 @@ def create_app() -> FastAPI:
             label = str(raw.get("label") or "") or f"{wrow.date} {wrow.sport or ''}".strip()
         dur_hms = _format_duration(int(wrow.duration_sec)) if (wrow and wrow.duration_sec) else None
 
+        sport_c = _sport_canon(sport) or _sport_canon(wrow.sport if wrow else "") or "bike"
+        fig_json, trim_start, trim_end, trim_records = _lab_chart(cached, sport_c == "bike")
+
         return {
             "loaded": {
                 "label": label or tp_workout_id,
                 "label_url": quote_plus(label or tp_workout_id),
-                "sport": _sport_canon(sport) or _sport_canon(wrow.sport if wrow else "") or "bike",
+                "sport": sport_c,
                 "n_records": n_records,
                 "duration_hms": dur_hms,
                 "channels": channels,
@@ -3182,6 +3313,12 @@ def create_app() -> FastAPI:
                 "target_athlete_id": int(target_athlete_id),
                 "tp_workout_id": tp_workout_id,
                 "athlete_short": _athlete_short_name(ath.name if ath else ""),
+                # Chart + what the "trimmed" download would keep, so the coach can
+                # see the auto-trim before trusting it and override it by zooming.
+                "fig_json": fig_json,
+                "trim_start": trim_start,
+                "trim_end": trim_end,
+                "trim_records": trim_records,
             }
         }
 
@@ -3193,15 +3330,38 @@ def create_app() -> FastAPI:
     ):
         if not target_athlete_id:
             return HTMLResponse("<div class='muted'>Select an athlete to see workout sources.</div>")
-        workouts = _lab_workouts_for_athlete(int(target_athlete_id))
+        d_from, d_to = _lab_picker_default_range()
         ctx = {
             "request": request,
             "target_athlete_id": int(target_athlete_id),
-            "workouts": workouts,
+            "workouts": _lab_workouts_for_athlete(int(target_athlete_id), d_from, d_to),
+            "date_from": d_from.isoformat(),
+            "date_to": d_to.isoformat(),
             "mode": "upload",
             "loaded": None,
         }
         return templates.TemplateResponse("partials/lab_export_panel.html", ctx)
+
+    @app.get("/partials/lab_export_workout_options", response_class=HTMLResponse)
+    def partial_lab_export_workout_options(
+        request: Request,
+        target_athlete_id: int | None = None,
+        date_from: str | None = None,
+        date_to: str | None = None,
+        _: int = Depends(require_coach),
+    ):
+        """Re-render just the workout <select> when the date range changes."""
+        if not target_athlete_id:
+            return HTMLResponse("<div class='muted'>Select an athlete first.</div>")
+        d_from = _parse_date(date_from)
+        d_to = _parse_date(date_to)
+        if d_from and d_to and d_from > d_to:
+            d_from, d_to = d_to, d_from
+        ctx = {
+            "request": request,
+            "workouts": _lab_workouts_for_athlete(int(target_athlete_id), d_from, d_to),
+        }
+        return templates.TemplateResponse("partials/lab_export_workout_options.html", ctx)
 
     @app.get("/partials/lab_export_loaded", response_class=HTMLResponse)
     def partial_lab_export_loaded(
@@ -3307,12 +3467,17 @@ def create_app() -> FastAPI:
             session.commit()
 
         # Re-render the panel showing the just-uploaded workout as the loaded card.
-        workouts = _lab_workouts_for_athlete(int(target_athlete_id))
+        # Widen the picker range if needed so the new upload is visible in it.
+        d_from, d_to = _lab_picker_default_range()
+        d_from = min(d_from, workout_date)
+        d_to = max(d_to, workout_date)
         loaded_ctx = _build_lab_loaded_ctx(int(target_athlete_id), workout_id, sport)
         ctx = {
             "request": request,
             "target_athlete_id": int(target_athlete_id),
-            "workouts": workouts,
+            "workouts": _lab_workouts_for_athlete(int(target_athlete_id), d_from, d_to),
+            "date_from": d_from.isoformat(),
+            "date_to": d_to.isoformat(),
             "mode": "upload",
             "sport": sport,
             **loaded_ctx,

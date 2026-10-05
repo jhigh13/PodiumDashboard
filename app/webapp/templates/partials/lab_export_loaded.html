@@ -1,7 +1,8 @@
 {# Renders when a workout has been uploaded or picked successfully.
    `loaded` dict shape:
        label, sport, n_records, duration_hms, channels (list[str]),
-       avg_power, max_power, target_athlete_id, tp_workout_id, athlete_short #}
+       avg_power, max_power, target_athlete_id, tp_workout_id, athlete_short,
+       fig_json, trim_start, trim_end, trim_records #}
 <div style="margin-top:10px; padding:12px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:6px;">
   <div style="font-weight:600; margin-bottom:6px;">{{ loaded.label }}</div>
   <div class="muted" style="font-size:12px; margin-bottom:10px;">
@@ -12,17 +13,87 @@
   </div>
 
   {% if loaded.has_power or loaded.sport != 'bike' %}
-    <a class="btn primary"
-       href="/api/timeseries_xlsx?target_athlete_id={{ loaded.target_athlete_id }}&tp_workout_id={{ loaded.tp_workout_id }}&sport={{ loaded.sport }}&trimmed=true&athlete_short={{ loaded.athlete_short }}&race_label={{ loaded.label_url }}"
-       download>
-      &#x2B07; Download Lab Export (trimmed)
-    </a>
-    <span class="muted" style="font-size:11px; margin-left:10px;">
-      Excludes leading/trailing zero-power periods and gaps &gt; 60 s.
-    </span>
+
+    {% if loaded.fig_json %}
+      {# ── Preview chart. Drag to select a range, then download just that. ── #}
+      <div id="lab-chart" data-fig="{{ loaded.fig_json | e }}"
+           style="height:280px; background:#fff; border:1px solid #e2e8f0; border-radius:4px; margin-bottom:8px;"></div>
+      <div class="muted" style="font-size:11px; margin-bottom:10px;">
+        Shaded ends are what <b>trimmed</b> drops.
+        {% if loaded.trim_records %}Auto-trim keeps {{ loaded.trim_records }} records{% endif %}
+        {% if loaded.trim_start is not none and loaded.trim_end is not none %}
+          ({{ (loaded.trim_start / 60) | round(1) }}–{{ (loaded.trim_end / 60) | round(1) }} min).
+        {% endif %}
+        Drag or zoom the chart to pick your own range.
+      </div>
+    {% endif %}
+
+    {% set base = "/api/timeseries_xlsx?target_athlete_id=" ~ loaded.target_athlete_id
+                  ~ "&tp_workout_id=" ~ loaded.tp_workout_id
+                  ~ "&sport=" ~ loaded.sport
+                  ~ "&athlete_short=" ~ loaded.athlete_short
+                  ~ "&race_label=" ~ loaded.label_url %}
+
+    <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
+      <a class="btn primary" href="{{ base }}&trimmed=true" download>
+        &#x2B07; Download (auto-trimmed)
+      </a>
+      <a class="btn" id="lab-dl-range" style="display:none; background:#B7410E; border-color:#B7410E;"
+         data-base-href="{{ base }}" href="#" download>
+        &#x2B07; Download selected range
+      </a>
+      <a class="btn" href="{{ base }}" download style="background:#475569; border-color:#475569;">
+        &#x2B07; Download full file
+      </a>
+      <span id="lab-range-note" class="muted" style="font-size:11px;"></span>
+    </div>
+
   {% else %}
     <div class="muted" style="color:#dc2626;">
       No power channel detected — INSCYD bike export needs power. Try a different file or pick run/swim.
     </div>
   {% endif %}
 </div>
+
+{% if loaded.fig_json %}
+<script>
+  (function () {
+    if (typeof Plotly === 'undefined') return;
+    const el = document.getElementById('lab-chart');
+    if (!el || !el.dataset.fig) return;
+    const fig = JSON.parse(el.dataset.fig);
+
+    Plotly.react(el, fig.data, fig.layout, {
+      displayModeBar: true,
+      modeBarButtonsToRemove: ['toImage', 'sendDataToCloud'],
+      responsive: true
+    });
+
+    const link = document.getElementById('lab-dl-range');
+    const note = document.getElementById('lab-range-note');
+
+    function fmt(min) {
+      const s = Math.round(min * 60);
+      return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+    }
+
+    // The x-axis is minutes; the export endpoint wants seconds.
+    el.on('plotly_relayout', function (ed) {
+      let lo = (ed['xaxis.range[0]'] != null) ? ed['xaxis.range[0]'] : null;
+      let hi = (ed['xaxis.range[1]'] != null) ? ed['xaxis.range[1]'] : null;
+      if (ed['xaxis.autorange']) { lo = null; hi = null; }
+
+      if (lo != null && hi != null && link) {
+        link.href = link.dataset.baseHref
+                  + '&t_start=' + Math.floor(lo * 60)
+                  + '&t_end=' + Math.ceil(hi * 60);
+        link.style.display = '';
+        if (note) note.textContent = 'Selected ' + fmt(lo) + ' – ' + fmt(hi);
+      } else {
+        if (link) link.style.display = 'none';
+        if (note) note.textContent = '';
+      }
+    });
+  })();
+</script>
+{% endif %}
