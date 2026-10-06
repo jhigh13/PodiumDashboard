@@ -1,0 +1,150 @@
+<div class="card">
+  <h3 style="margin:0 0 2px;">{{ athlete }} <span class="muted" style="font-weight:400; font-size:14px;">vs the {{ std_label }}</span></h3>
+
+  <div class="row" style="margin-top:12px;">
+    <div class="col">
+      <h4 style="margin:0 0 6px;">Levers <span class="muted" style="font-weight:400;">· last 12 months, series-level races</span></h4>
+      <table>
+        <thead><tr><th>Phase</th><th class="os-num">Now (median)</th><th class="os-num">To find</th><th class="os-num">Pace equivalent</th></tr></thead>
+        <tbody>
+        {% for l in levers %}
+          <tr>
+            <td>{{ l.lever }}<span class="os-sub">{{ l.metric }}</span></td>
+            {% if l.lever == 'Position' %}
+              <td class="os-num">{{ '%.0f'|format(l.current * 100) }}%</td>
+              <td class="os-num">{{ '%.0f'|format(l.target * 100) }}% <span class="os-sub">medallists</span></td>
+              <td></td>
+            {% else %}
+              <td class="os-num">{{ '%.0f'|format(l.current) }} s</td>
+              <td class="os-num"><strong>{{ os_signed(l.delta_s) }} s</strong></td>
+              <td class="os-num">{{ os_signed(l.per_unit, 2 if l.lever == 'Swim' else 1) }} {{ l.unit }}</td>
+            {% endif %}
+          </tr>
+        {% else %}
+          <tr><td colspan="4" class="muted">No series-level races in the last 12 months.</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+
+      {% for rv in reviews %}
+      <h4 style="margin:16px 0 6px;">{{ rv.race }} · {{ rv.sheet|title }} <span class="muted" style="font-weight:400;">· pack-aware review</span></h4>
+      <table>
+        <tbody>
+          <tr><td>Finish</td><td class="os-num">{{ '%.0f'|format(rv.rank) if rv.rank == rv.rank else rv.status }}</td>
+              <td>Gap to bronze</td><td class="os-num">{{ os_mmss(rv.gap_to_bronze) if rv.gap_to_bronze == rv.gap_to_bronze else '–' }}</td></tr>
+          <tr><td>Swim exit</td><td class="os-num">{{ '%.0f'|format(rv.swim_exit_pos) }} · +{{ '%.0f'|format(rv.swim_gap) }} s</td>
+              <td>Lap-1 selection</td><td class="os-num">{{ 'made' if rv.made_selection else (os_signed(rv.selection_gap) ~ ' s') }}</td></tr>
+          <tr><td>T2 gap to front</td><td class="os-num">{{ '+%.0f s'|format(rv.t2_entry_gap_front) if rv.t2_entry_gap_front == rv.t2_entry_gap_front else 'front' }}</td>
+              <td>Run (rank)</td><td class="os-num">{{ os_mmss(rv.run) }} ({{ '%.0f'|format(rv.run_rank) }})</td></tr>
+          <tr><td>Lost to gold: position</td><td class="os-num">{{ '%.0f'|format(rv.positional_vs_gold) }} s</td>
+              <td>Lost to gold: run</td><td class="os-num">{{ '%.0f'|format(rv.run_vs_gold) }} s</td></tr>
+          <tr><td>Front-group what-if</td><td class="os-num">{{ '%.0f'|format(rv.what_if_place) }}</td>
+              <td>Limiter</td><td>{{ rv.primary_limiter }}{% if rv.position_loss %} · {{ rv.position_loss }}{% endif %}</td></tr>
+        </tbody>
+      </table>
+      {% endfor %}
+    </div>
+
+    <div class="col">
+      <h4 style="margin:0 0 6px;">INSCYD physiology <span class="muted" style="font-weight:400;">· bike tests, first → latest</span></h4>
+      <table>
+        <thead><tr><th>Metric</th><th class="os-num">First</th><th class="os-num">Latest</th><th class="os-num">Change</th><th class="os-num">Squad rank</th></tr></thead>
+        <tbody>
+        {% for m in trend %}
+          {% set fmt = '%.' ~ m.dec ~ 'f' %}
+          <tr>
+            <td>{{ m.label }} <span class="os-sub">{{ m.unit }}</span></td>
+            <td class="os-num">{{ fmt|format(m.first) if m.first is not none else '–' }}</td>
+            <td class="os-num"><strong>{{ fmt|format(m.latest) if m.latest is not none else '–' }}</strong></td>
+            <td class="os-num">{{ os_signed(m.change, m.dec) }}</td>
+            <td class="os-num">{% set rk = ranks[m.col] %}{{ rk[0] ~ '/' ~ rk[1] if rk else '–' }}</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+      <div id="os-phys-chart" style="height:220px; margin-top:8px;"></div>
+    </div>
+  </div>
+</div>
+
+<div class="card">
+  <h4 style="margin:0 0 4px;">Races vs the {{ std_label }}</h4>
+  <p class="os-note" style="margin:0 0 6px;">Seconds still to find per race (above zero = slower than medallists at that distance).
+    Level shows how strong the race was — a World Cup or continental race is not a medal-standard field.</p>
+  <div id="os-race-chart" style="height:400px;"></div>
+  <details>
+    <summary style="cursor:pointer;" class="muted">All races ({{ races|length }})</summary>
+    <div class="os-scroll">
+    <table>
+      <thead><tr><th>Date</th><th>Race</th><th>Level</th><th>Dist.</th><th class="os-num">Place</th><th class="os-num">Swim gap</th><th>Front at T2</th><th class="os-num">Run gap</th><th class="os-num">Swim to find</th><th class="os-num">Run to find</th></tr></thead>
+      <tbody>
+      {% for r in races %}
+        <tr>
+          <td class="os-num">{{ os_fmt_date(r.date) }}</td><td>{{ r.event }}<span class="os-sub">{{ r.prog }}</span></td>
+          <td>{{ r.level }}</td><td>{{ r.distance }}</td>
+          <td class="os-num">{{ '%.0f'|format(r.place) if r.place is not none else '–' }}/{{ '%.0f'|format(r.field) if r.field is not none else '' }}</td>
+          <td class="os-num">{{ '%.0f'|format(r.swim_gap) if r.swim_gap is not none else '–' }}</td>
+          <td>{{ 'yes' if r.front_at_t2 else 'no' }}</td>
+          <td class="os-num">{{ '%.0f'|format(r.run_gap) if r.run_gap is not none else '–' }}</td>
+          <td class="os-num">{{ os_signed(r.swim_to_std) }}</td>
+          <td class="os-num">{{ os_signed(r.run_to_std) }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    </div>
+  </details>
+</div>
+
+<div class="card">
+  <h4 style="margin:0 0 4px;">INSCYD race simulations <span class="muted" style="font-weight:400;">· bike leg</span></h4>
+  <p class="os-note" style="margin:0 0 6px;">Normalized power and time above the anaerobic threshold of the test in force on race day.
+    Substrate (carb/fat) columns in the exports are inconsistent between versions and are not shown.</p>
+  {% if sims %}
+  <div class="os-scroll">
+  <table>
+    <thead><tr><th>Race</th><th class="os-num">Bike</th><th class="os-num">Avg / NP</th><th class="os-num">NP % AT</th><th class="os-num">Min > AT</th><th class="os-num">Surges > 600 W</th><th class="os-num">Peak lactate</th><th>QA</th></tr></thead>
+    <tbody>
+    {% for s in sims %}
+      <tr hx-get="/partials/standard/sim?file={{ s.file|urlencode }}" hx-target="#os-sim" hx-swap="innerHTML" style="cursor:pointer;">
+        <td>{{ s.event_name or s.file }}<span class="os-sub">{{ os_fmt_date(s.event_date) }} · {{ s.prog_name or '' }}</span></td>
+        <td class="os-num">{{ '%.0f'|format(s.duration_min) }} min</td>
+        <td class="os-num">{{ '%.0f'|format(s.avg_w) }} / {{ '%.0f'|format(s.np_w) }} W</td>
+        <td class="os-num">{{ '%.0f'|format(s.np_pct_at) if s.np_pct_at == s.np_pct_at else '–' }}%</td>
+        <td class="os-num">{{ '%.1f'|format(s.min_above_at) if s.min_above_at == s.min_above_at else '–' }}</td>
+        <td class="os-num">{{ s.surges_600w }}</td>
+        <td class="os-num">{{ '%.1f'|format(s.lab_peak) }} mmol/L</td>
+        <td>{% if s.qa_flags %}<span class="badge yellow" title="{{ s.qa_flags }}">check</span>{% endif %}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  <div id="os-sim" hx-get="/partials/standard/sim?file={{ first_sim|urlencode }}" hx-trigger="load" hx-swap="innerHTML"></div>
+  {% else %}
+  <p class="muted">No INSCYD race simulations for this athlete.</p>
+  {% endif %}
+</div>
+
+<script>
+(function () {
+  const rc = {{ race_chart|safe }};
+  const colors = rc.level.map(l => ({'Olympic/WTCS': '#1e3a8a', 'U23 Worlds': '#2a78d6', 'World Cup': '#64748b'}[l] || '#cbd5e1'));
+  Plotly.newPlot('os-race-chart', [
+    {x: rc.x, y: rc.swim, name: 'Swim to find (s)', type: 'scatter', mode: 'markers+lines', line: {color: '#2a78d6', width: 1}, marker: {size: 7}},
+    {x: rc.x, y: rc.run, name: 'Run to find (s)', type: 'scatter', mode: 'markers+lines', line: {color: '#eb6834', width: 1}, marker: {size: 7, color: '#eb6834', line: {color: colors, width: 2}}},
+  ], {margin: {l: 44, r: 10, t: 6, b: 110}, xaxis: {tickangle: -40, tickfont: {size: 10}, automargin: true}, yaxis: {title: 's', zeroline: true, zerolinecolor: '#0f172a'},
+      legend: {orientation: 'h', y: 1.12}, hovermode: 'x unified'}, {displayModeBar: false, responsive: true});
+
+  const pc = {{ phys_chart|safe }};
+  const traces = Object.entries(pc).map(([name, pts], i) => ({
+    x: pts.map(p => p[0]), y: pts.map(p => p[1]), name, mode: 'lines+markers', yaxis: i === 0 ? 'y' : 'y2',
+    line: {color: ['#1e3a8a', '#eda100'][i]},
+  }));
+  Plotly.newPlot('os-phys-chart', traces, {
+    margin: {l: 40, r: 70, t: 6, b: 30}, legend: {orientation: 'h', y: -0.2, font: {size: 11}},
+    yaxis: {title: {text: 'ml/kg/min', font: {size: 10}}},
+    yaxis2: {overlaying: 'y', side: 'right', title: {text: 'W/kg', font: {size: 10}}, showgrid: false},
+  }, {displayModeBar: false, responsive: true});
+})();
+</script>

@@ -65,6 +65,7 @@
             <button class="tab-btn" type="button" data-tab="prediction">Prediction</button>
             <button class="tab-btn" type="button" data-tab="lab_export">Lab Export</button>
             <button class="tab-btn" type="button" data-tab="difficulty">Race Difficulty</button>
+            <a class="tab-btn" href="/standard" style="text-decoration:none;">Olympic Standard ↗</a>
           </div>
         </div>
       </div>
@@ -103,7 +104,7 @@
 
         tabs.addEventListener('click', function (e) {
           const btn = e.target.closest('.tab-btn');
-          if (!btn) return;
+          if (!btn || !btn.dataset.tab) return;   // plain links (e.g. Olympic Standard) navigate normally
           const tab = btn.dataset.tab;
           goToTab(tab);
         });

@@ -1,0 +1,142 @@
+{% extends "base.html" %}
+
+{% block content %}
+<style>
+  .os-head { display:flex; flex-wrap:wrap; gap:12px 24px; align-items:flex-end; justify-content:space-between; margin-bottom:12px; }
+  .os-head h2 { margin:0 0 4px; }
+  .os-std { display:inline-flex; border:1px solid var(--border-strong); border-radius:10px; overflow:hidden; }
+  .os-std a { padding:7px 14px; font-size:14px; text-decoration:none; color:var(--text); background:var(--card); }
+  .os-std a.on { background:#1e3a8a; color:#fff; }
+  .os-num { font-variant-numeric: tabular-nums; white-space:nowrap; text-align:right; }
+  .os-sub { display:block; font-size:12px; color:var(--muted); }
+  .os-table td, .os-table th { vertical-align:top; }
+  .os-table tbody tr { cursor:pointer; }
+  .os-table tbody tr:hover { background:#f8fafc; }
+  .os-table tbody tr.sel { background:#eef2ff; }
+  .os-note { font-size:13px; color:var(--muted); max-width:95ch; }
+  .os-scroll { overflow-x:auto; }
+</style>
+
+<div class="os-head">
+  <div>
+    <h2>Olympic Standard</h2>
+    <p class="os-note" style="margin:0;">
+      How far each athlete is from an Olympic podium, measured against what medallists' races look like
+      (WTCS, Championship Finals and Olympic Games since {{ meta.standard_since }}), with the U23 podium as a waypoint.
+      Positive seconds = still to find. <a href="/coach">← Coach dashboard</a>
+    </p>
+  </div>
+  <div class="os-std" role="group" aria-label="Standard">
+    {% for key, label in standards.items() %}
+      <a href="/standard?std={{ key }}" class="{% if key == std %}on{% endif %}">{{ label }}</a>
+    {% endfor %}
+  </div>
+</div>
+
+{% if not ok %}
+  <div class="card"><p class="muted">Olympic Standard data isn't published yet. Run
+  <code>python scripts/build_olympic_standard.py --publish</code> in triathlon-db.</p></div>
+{% else %}
+
+<div class="card">
+  <h3 style="margin:0 0 4px;">Squad vs the {{ standards[std] }}</h3>
+  <p class="os-note" style="margin:0 0 10px;">
+    Race columns: median over the last 12 months of series-level races (WTCS, U23 Worlds, World Cups, continental championships),
+    each race compared with medallists at the same distance. Physiology: latest INSCYD bike test. Click a row for the detail.
+  </p>
+  <div class="os-scroll">
+  <table class="os-table">
+    <thead>
+      <tr>
+        <th>Athlete</th>
+        <th class="os-num">VO2max<span class="os-sub">ml/kg/min</span></th>
+        <th class="os-num">AT<span class="os-sub">W/kg · %VO2max</span></th>
+        <th class="os-num">VLamax<span class="os-sub">mmol/L/s</span></th>
+        <th class="os-num">Swim<span class="os-sub">s to find · s/100 m</span></th>
+        <th class="os-num">Front pack at T2<span class="os-sub">rate · medallists</span></th>
+        <th class="os-num">Run<span class="os-sub">s to find · s/km</span></th>
+        <th>Pontevedra 2026<span class="os-sub">place · gap to bronze · limiter</span></th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in board %}
+      {% set t = row.test %}
+      {% set sw = row.levers.get('Swim') %}{% set po = row.levers.get('Position') %}{% set ru = row.levers.get('Run') %}
+      <tr hx-get="/partials/standard/athlete?athlete={{ row.athlete|urlencode }}&std={{ std }}"
+          hx-target="#os-detail" hx-swap="innerHTML"
+          onclick="document.querySelectorAll('.os-table tbody tr').forEach(r=>r.classList.remove('sel'));this.classList.add('sel');">
+        <td><strong>{{ row.athlete }}</strong>
+          <span class="os-sub">{% if t %}test {{ os_fmt_date(t.test_date) }}{% else %}no INSCYD test{% endif %} · {{ row.races_12m }} races</span></td>
+        <td class="os-num">{{ '%.1f'|format(t.vo2max_ml_kg_min) if t else '–' }}</td>
+        <td class="os-num">{% if t %}{{ '%.2f'|format(t.at_w_kg) }} · {{ '%.0f'|format(t.at_pct_vo2max) }}%{% else %}–{% endif %}</td>
+        <td class="os-num">{{ '%.2f'|format(t.vlamax) if t else '–' }}</td>
+        <td class="os-num">
+          {% if sw and sw.delta_s == sw.delta_s %}
+            <span class="badge {{ 'green' if sw.delta_s <= 0 else ('yellow' if sw.delta_s <= 15 else 'red') }}">{{ os_signed(sw.delta_s) }} s</span>
+            <span class="os-sub">{{ os_signed(sw.per_unit, 2) }} s/100 m</span>
+          {% else %}–{% endif %}
+        </td>
+        <td class="os-num">
+          {% if po %}
+            <span class="badge {{ 'green' if po.current >= po.target else ('yellow' if po.current >= po.target - 0.25 else 'red') }}">{{ '%.0f'|format(po.current * 100) }}%</span>
+            <span class="os-sub">vs {{ '%.0f'|format(po.target * 100) }}%</span>
+          {% else %}–{% endif %}
+        </td>
+        <td class="os-num">
+          {% if ru and ru.delta_s == ru.delta_s %}
+            <span class="badge {{ 'green' if ru.delta_s <= 0 else ('yellow' if ru.delta_s <= 20 else 'red') }}">{{ os_signed(ru.delta_s) }} s</span>
+            <span class="os-sub">{{ os_signed(ru.per_unit, 1) }} s/km</span>
+          {% else %}–{% endif %}
+        </td>
+        <td>
+          {% set rv = row.review %}
+          {% if rv %}
+            {{ rv.sheet|title }}: <strong>{{ '%.0f'|format(rv.rank) if rv.rank == rv.rank else rv.status }}</strong>
+            · {{ os_mmss(rv.gap_to_bronze) if rv.gap_to_bronze == rv.gap_to_bronze else '–' }}
+            <span class="os-sub">{{ rv.primary_limiter }}{% if rv.position_loss %} · lost front at {{ rv.position_loss }}{% endif %}</span>
+          {% else %}<span class="muted">did not race</span>{% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  <p class="os-note" style="margin:10px 0 0;">
+    Medal-level physiology bands (what VO2max / AT / VLamax a medallist needs) are not shown yet: they need a sourced
+    literature review and the race-demand model. Bike numbers only — run and swim tests to follow.
+    Data built {{ os_fmt_date(meta.built_at) }}.
+  </p>
+</div>
+
+<div id="os-detail">
+  <div class="card"><p class="muted" style="margin:0;">Select an athlete above for race history, physiology trend, levers and INSCYD race simulations.</p></div>
+</div>
+
+<details class="card">
+  <summary style="cursor:pointer;"><strong>How the standards are defined</strong> <span class="muted">(men)</span></summary>
+  <p class="os-note">Quantiles over medallists. Swim gap = seconds behind the first swimmer; T2 gap = behind the first athlete into T2;
+    run gap = slower than the race's fastest run. "Swim to find" uses the medallists' 75th percentile swim gap (most medallists
+    are inside it); "run to find" uses their median. Continental U23 championships count only with fields of 20+.</p>
+  <div class="os-scroll">
+  <table>
+    <thead><tr><th>Standard</th><th>Distance</th><th>Metric</th><th class="os-num">Races</th><th class="os-num">p25</th><th class="os-num">Median</th><th class="os-num">p75</th></tr></thead>
+    <tbody>
+    {% for r in std_rows if r.metric in ('swim_gap', 't2_gap', 'run_gap_fastest', 'front_at_t2_rate') %}
+      <tr>
+        <td>{{ 'Olympic' if r.level == 'olympic' else 'U23' }} · {{ r.tier }}</td>
+        <td>{{ r.distance_kind }}</td>
+        <td>{{ {'swim_gap': 'Swim gap (s)', 't2_gap': 'T2 gap (s)', 'run_gap_fastest': 'Run gap to fastest (s)', 'front_at_t2_rate': 'Front pack at T2'}[r.metric] }}</td>
+        <td class="os-num">{{ r.races }}</td>
+        {% if r.metric == 'front_at_t2_rate' %}
+          <td></td><td class="os-num">{{ '%.0f'|format(r.p50 * 100) }}%</td><td></td>
+        {% else %}
+          <td class="os-num">{{ '%.0f'|format(r.p25) }}</td><td class="os-num">{{ '%.0f'|format(r.p50) }}</td><td class="os-num">{{ '%.0f'|format(r.p75) }}</td>
+        {% endif %}
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</details>
+{% endif %}
+{% endblock %}

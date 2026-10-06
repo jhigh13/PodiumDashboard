@@ -59,6 +59,7 @@ from app.scheduling.scheduler import start_scheduler, stop_scheduler
 from app.webapp.routes_compare import register_compare_routes
 from app.webapp.routes_medals import register_medal_routes
 from app.webapp.routes_race_difficulty import register_race_difficulty_routes
+from app.webapp.routes_olympic_standard import register_olympic_standard_routes
 
 
 templates = Jinja2Templates(directory="app/webapp/templates")
@@ -4654,6 +4655,7 @@ def create_app() -> FastAPI:
     register_compare_routes(app, templates)
     register_medal_routes(app, templates)
     register_race_difficulty_routes(app, templates, require_coach=require_coach)
+    register_olympic_standard_routes(app, templates, require_coach=require_coach)
 
     return app
 

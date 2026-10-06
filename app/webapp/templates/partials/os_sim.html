@@ -1,0 +1,23 @@
+{% if sim %}
+<h4 style="margin:14px 0 2px;">{{ sim.event_name or sim.file }} <span class="muted" style="font-weight:400;">· {{ os_fmt_date(sim.event_date) }}</span></h4>
+<p class="os-note" style="margin:0 0 4px;">Power (30-s smoothing) and INSCYD blood lactate.
+  {% if sim.test_at_w == sim.test_at_w and sim.test_at_w %}Dashed line: AT {{ '%.0f'|format(sim.test_at_w) }} W from the {{ os_fmt_date(sim.test_date) }} test.{% endif %}
+  {% if sim.qa_flags %}<span class="badge yellow">{{ sim.qa_flags }}</span>{% endif %}</p>
+<div id="os-sim-chart" style="height:260px;"></div>
+<script>
+(function () {
+  const c = {{ chart|safe }};
+  const smooth = c.power.map((_, i) => { const a = c.power.slice(Math.max(0, i - 5), i + 1); return a.reduce((s, v) => s + v, 0) / a.length; });
+  const at = {{ (sim.test_at_w if sim.test_at_w == sim.test_at_w and sim.test_at_w else 'null') }};
+  const shapes = at ? [{type: 'line', xref: 'paper', x0: 0, x1: 1, y0: at, y1: at, line: {dash: 'dash', color: '#e34948', width: 1}}] : [];
+  Plotly.newPlot('os-sim-chart', [
+    {x: c.t, y: smooth, name: 'Power (W)', line: {color: '#94a3b8', width: 1}},
+    {x: c.t, y: c.lab, name: 'Blood lactate (mmol/L)', yaxis: 'y2', line: {color: '#1e3a8a', width: 2}},
+  ], {margin: {l: 44, r: 50, t: 6, b: 36}, shapes, xaxis: {title: {text: 'minutes', font: {size: 10}}},
+      yaxis: {title: {text: 'W', font: {size: 10}}}, yaxis2: {overlaying: 'y', side: 'right', title: {text: 'mmol/L', font: {size: 10}}, showgrid: false},
+      legend: {orientation: 'h', y: 1.12}, hovermode: 'x unified'}, {displayModeBar: false, responsive: true});
+})();
+</script>
+{% else %}
+<p class="muted">Simulation not found.</p>
+{% endif %}
