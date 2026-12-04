@@ -1,4 +1,4 @@
-from pydantic import Field, ValidationError
+from pydantic import Field, ValidationError, field_validator
 from pydantic_settings import BaseSettings
 from functools import lru_cache
 from pathlib import Path
@@ -36,6 +36,18 @@ class Settings(BaseSettings):
 
     # Optional: public URL for the rankings dashboard (used in email links)
     rankings_dashboard_url: str = Field("", alias="RANKINGS_DASHBOARD_URL")
+
+    @field_validator("database_url", "triathlon_database_url", mode="before")
+    @classmethod
+    def _clean_db_url(cls, v):
+        # Hosting dashboards (e.g. Render) store values verbatim, so a pasted
+        # value can carry whitespace or the quotes a .env file would strip.
+        if not isinstance(v, str):
+            return v
+        v = v.strip()
+        if len(v) >= 2 and v[0] == v[-1] and v[0] in ("'", '"'):
+            v = v[1:-1].strip()
+        return v
 
     class Config:
         case_sensitive = False

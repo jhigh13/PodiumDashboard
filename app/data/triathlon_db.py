@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import re
+
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
 
@@ -34,11 +36,29 @@ def _ssl_connect_args(url: str) -> dict:
     return {"sslmode": "require"}
 
 
+def _describe_bad_url(url: str) -> str:
+    """Explain why a URL has no valid scheme, without revealing credentials.
+
+    Everything before "://" is the scheme part and holds no secrets, so it is
+    safe to show; anything after it is never included.
+    """
+    head, sep, _ = url.partition("://")
+    if sep:
+        return f"the text before '://' is {head!r}; it should be just 'postgresql'"
+    return f"it contains no '://' at all (length {len(url)}, starts with {url[:1]!r})"
+
+
 def get_triathlon_engine():
     url = settings.triathlon_database_url
     if not url:
         return None
     url = _force_psycopg_driver(url)
+    if not re.match(r"[\w+]+://", url):
+        raise ValueError(
+            "TRIATHLON_DATABASE_URL is not a valid database URL: "
+            + _describe_bad_url(url)
+            + ". Expected the form postgresql://user:password@host:port/dbname"
+        )
     engine = create_engine(
         url,
         echo=False,
