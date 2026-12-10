@@ -1,0 +1,137 @@
+{# Projected Olympic Qualification top N if every athlete had a full set of counting results. #}
+{% set hc = p.highlight_country %}
+<div class="card" style="border-color:#93c5fd;">
+  <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:12px;">
+    <div>
+      <h3 style="margin:0 0 4px; font-size:17px;">Projected top {{ p.top_n }} with {{ p.max_per_part }} counting results each</h3>
+      <p class="muted" style="margin:0; font-size:13px; max-width:820px; line-height:1.45;">
+        Each athlete's open slots are filled at their current average points per counting result, so a full set scores
+        {{ p.max_per_part }} &times; that average. Athletes with fewer than {{ p.min_results }} results keep their current points.
+        Highlighting {{ hc }}; pick a country in the filter above to change it.
+      </p>
+      {% if p.past_part1 %}
+      <p style="margin:6px 0 0; font-size:13px; color:#b45309;">The first 12-month part ended {{ p.part1_end.strftime('%b %d, %Y') }}; this projection still assumes a {{ p.max_per_part }}-result cap.</p>
+      {% endif %}
+    </div>
+    <button class="btn secondary" style="font-size:12px; padding:4px 10px;"
+      onclick="document.getElementById('oq-projection').innerHTML=''">Close</button>
+  </div>
+
+  {# Headline tiles #}
+  <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(170px, 1fr)); gap:10px; margin:14px 0;">
+    <div style="border:1px solid var(--border); border-radius:10px; padding:10px 12px;">
+      <div class="muted" style="font-size:12px;">{{ p.top_n }}th place today</div>
+      <div style="font-size:22px; font-weight:800;">{{ "{:,.0f}".format(p.nth_now) if p.nth_now else "—" }} <span style="font-size:13px; font-weight:500;" class="muted">pts</span></div>
+    </div>
+    <div style="border:1px solid var(--border); border-radius:10px; padding:10px 12px;">
+      <div class="muted" style="font-size:12px;">{{ p.top_n }}th place at max results</div>
+      <div style="font-size:22px; font-weight:800;">{{ "{:,.0f}".format(p.nth_proj) if p.nth_proj else "—" }} <span style="font-size:13px; font-weight:500;" class="muted">pts</span></div>
+    </div>
+    <div style="border:1px solid var(--border); border-radius:10px; padding:10px 12px;">
+      <div class="muted" style="font-size:12px;">Average needed per race</div>
+      <div style="font-size:22px; font-weight:800;">{{ "{:,.0f}".format(p.per_race_bar) if p.per_race_bar else "—" }} <span style="font-size:13px; font-weight:500;" class="muted">pts</span></div>
+    </div>
+    <div style="border:1px solid #93c5fd; background:#eff6ff; border-radius:10px; padding:10px 12px;">
+      <div class="muted" style="font-size:12px;">{{ hc }} in top {{ p.top_n }}</div>
+      <div style="font-size:22px; font-weight:800;">{{ p.country_now }} <span style="font-size:15px;" class="muted">today &rarr;</span> {{ p.country_proj }} <span style="font-size:13px; font-weight:500;" class="muted">projected</span></div>
+    </div>
+  </div>
+
+  {% set io = p.country_in_out %}
+  {% if io.drop_out or io.move_in %}
+  <div style="font-size:13px; line-height:1.6; margin-bottom:12px;">
+    {% if io.drop_out %}
+    <div><span class="badge red">Falls out</span>
+      {% for r in io.drop_out %}{{ r.athlete_name }} <span class="muted">#{{ r.rank_position }} &rarr; #{{ r.proj_rank }}, {{ "{:,.0f}".format(r.mix.avg_pts or 0) }} pts/race</span>{% if not loop.last %} &middot; {% endif %}{% endfor %}
+    </div>
+    {% endif %}
+    {% if io.move_in %}
+    <div><span class="badge green">Moves in</span>
+      {% for r in io.move_in %}{{ r.athlete_name }} <span class="muted">#{{ r.rank_position }} &rarr; #{{ r.proj_rank }}, {{ "{:,.0f}".format(r.mix.avg_pts or 0) }} pts/race</span>{% if not loop.last %} &middot; {% endif %}{% endfor %}
+    </div>
+    {% endif %}
+  </div>
+  {% endif %}
+
+  <div class="row" style="align-items:flex-start;">
+    {# Projected leaderboard #}
+    <div style="flex: 3 1 560px; overflow-x:auto;">
+      <table style="font-size:13px;">
+        <thead>
+          <tr>
+            <th style="text-align:center" title="Projected rank">Proj.</th>
+            <th style="text-align:center" title="Rank today">Now</th>
+            <th style="text-align:center">Move</th>
+            <th>Athlete</th>
+            <th>Country</th>
+            <th style="text-align:center" title="Counting results today, of {{ p.max_per_part }}">Results</th>
+            <th style="text-align:right" title="Average points per counting result">Avg Pts</th>
+            <th style="text-align:right" title="Projected points with {{ p.max_per_part }} counting results">Proj. Pts</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for r in p.rows %}
+          {% set mine = r.country == hc %}
+          {% if loop.index0 and r.proj_rank > p.top_n and p.rows[loop.index0 - 1].proj_rank <= p.top_n %}
+          <tr><td colspan="9" style="padding:4px 8px; border-top:2px dashed #94a3b8; font-size:11px; color:#64748b; text-transform:uppercase; letter-spacing:.04em;">Top {{ p.top_n }} cut line</td></tr>
+          {% endif %}
+          <tr style="{% if mine %}background:#eff6ff;{% endif %}{% if not r.projectable %} opacity:.65;{% endif %}">
+            <td style="text-align:center; font-weight:700;">{{ r.proj_rank }}</td>
+            <td style="text-align:center;" class="muted">{{ r.rank_position }}</td>
+            <td style="text-align:center;">
+              {% if r.proj_move > 0 %}<span style="color:#16a34a;">&#x25B2; {{ r.proj_move }}</span>
+              {% elif r.proj_move < 0 %}<span style="color:#d93025;">&#x25BC; {{ r.proj_move|abs }}</span>
+              {% else %}&mdash;{% endif %}
+            </td>
+            <td style="{% if mine %}font-weight:700;{% endif %}">{{ r.athlete_name }}</td>
+            <td>{{ r.country or "—" }}</td>
+            <td style="text-align:center;">{{ r.mix.counting }}</td>
+            <td style="text-align:right;">{{ "{:,.0f}".format(r.mix.avg_pts) if r.mix.avg_pts else "—" }}</td>
+            <td style="text-align:right; font-weight:700;">{{ "{:,.0f}".format(r.proj_points) }}</td>
+            <td style="white-space:nowrap;">
+              {% if not r.projectable %}<span class="badge gray" title="One result is too little to project">1 result</span>{% endif %}
+              {% if r.mix.no_oly_flag %}<span class="badge red" title="Counting results but none at Olympic distance">No Olympic dist.</span>
+              {% elif r.mix.sprint_only %}<span class="badge yellow" title="No Olympic-distance result counting yet">Sprint only</span>{% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+
+      {% if p.country_beyond %}
+      <h4 style="margin:14px 0 4px; font-size:13px;">{{ hc }} athletes further down</h4>
+      <div style="font-size:13px; line-height:1.6;">
+        {% for r in p.country_beyond %}{{ r.athlete_name }} <span class="muted">proj. #{{ r.proj_rank }} (now #{{ r.rank_position }}, {{ r.mix.counting }} results, {{ "{:,.0f}".format(r.mix.avg_pts or 0) }} pts/race)</span>{% if not loop.last %} &middot; {% endif %}{% endfor %}
+      </div>
+      {% endif %}
+    </div>
+
+    {# Nation comparison #}
+    <div style="flex: 1 1 240px;">
+      <table style="font-size:13px;">
+        <thead>
+          <tr>
+            <th>Nation</th>
+            <th style="text-align:center" title="Athletes in the top {{ p.top_n }} today">Today</th>
+            <th style="text-align:center" title="Athletes in the projected top {{ p.top_n }}">Proj.</th>
+            <th style="text-align:center"></th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for c in p.country_rows %}
+          <tr style="{% if c.highlight %}background:#eff6ff; font-weight:700;{% endif %}">
+            <td>{{ c.country }}</td>
+            <td style="text-align:center;">{{ c.now }}</td>
+            <td style="text-align:center; font-weight:700;">{{ c.proj }}</td>
+            <td style="text-align:center;">
+              {% if c.delta > 0 %}<span style="color:#16a34a;">+{{ c.delta }}</span>
+              {% elif c.delta < 0 %}<span style="color:#d93025;">{{ c.delta }}</span>{% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>

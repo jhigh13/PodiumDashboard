@@ -61,6 +61,11 @@ from app.webapp.routes_medals import register_medal_routes
 from app.webapp.routes_race_difficulty import register_race_difficulty_routes
 from app.webapp.routes_olympic_standard import register_olympic_standard_routes
 from app.webapp.routes_benchmarks import register_benchmark_routes
+from app.webapp.routes_olympic_qualification import (
+    register_olympic_qualification_routes,
+    render_oq_breakdown,
+    render_oq_table,
+)
 
 
 templates = Jinja2Templates(directory="app/webapp/templates")
@@ -4163,6 +4168,11 @@ def create_app() -> FastAPI:
         page: int = 1,
         per_page: int = 50,
     ):
+        # Olympic Qualification points never decay inside the LA28 window, so
+        # those tabs show the counting-race mix instead of points-at-risk.
+        if cat_id in OLYMPIC_CATEGORIES:
+            return render_oq_table(request, templates, cat_id, country, search, page, per_page)
+
         tri_engine = get_triathlon_engine()
         if not tri_engine:
             return HTMLResponse("<p>Triathlon database not configured.</p>")
@@ -4432,6 +4442,8 @@ def create_app() -> FastAPI:
 
     @app.get("/partials/rankings_breakdown/{cat_id}/{athlete_id}", response_class=HTMLResponse)
     def partial_rankings_breakdown(request: Request, cat_id: int, athlete_id: int):
+        if cat_id in OLYMPIC_CATEGORIES:
+            return render_oq_breakdown(request, templates, cat_id, athlete_id)
         tri_engine = get_triathlon_engine()
         if not tri_engine:
             return HTMLResponse("<p>Triathlon database not configured.</p>")
@@ -4655,6 +4667,7 @@ def create_app() -> FastAPI:
 
     register_compare_routes(app, templates)
     register_medal_routes(app, templates)
+    register_olympic_qualification_routes(app, templates)
     register_race_difficulty_routes(app, templates, require_coach=require_coach)
     register_olympic_standard_routes(app, templates, require_coach=require_coach)
     register_benchmark_routes(app, templates)

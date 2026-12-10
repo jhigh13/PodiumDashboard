@@ -1,0 +1,116 @@
+{# Olympic Qualification (LA28) leaderboard: counting-race mix instead of points-at-risk. #}
+<div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; margin-bottom:8px;">
+  <p class="muted" style="font-size: 13px; margin:0;">
+    Showing {{ ((page - 1) * per_page) + 1 if total_count else 0 }}&ndash;{{ [page * per_page, total_count] | min }} of {{ total_count }} athletes
+    {% if country %} in <strong>{{ country }}</strong>{% endif %}
+    {% if search %} matching "<strong>{{ search }}</strong>"{% endif %}
+    {% if snapshot_date %}&middot; rankings as of {{ snapshot_date.strftime('%B %d, %Y') }}{% endif %}
+  </p>
+  <button type="button" class="btn" style="font-size:13px; padding:8px 14px;"
+    hx-get="/partials/rankings_oq_projection"
+    hx-vals='{{ {"cat_id": cat_id, "country": country} | tojson }}'
+    hx-target="#oq-projection" hx-swap="innerHTML">
+    Simulate top 30 at max results
+  </button>
+</div>
+
+<div id="oq-projection"></div>
+
+{% if flagged %}
+<div class="card" style="border-color:#fca5a5; background:#fef2f2; padding:10px 14px;">
+  <div style="font-size:14px; color:#b91c1c; font-weight:700;">
+    &#9888; {{ flagged|length }} athlete{{ 's' if flagged|length != 1 }} with {{ no_oly_min }}+ counting results and none at Olympic distance
+  </div>
+  <div style="font-size:13px; margin-top:4px; line-height:1.5;">
+    {% for r in flagged %}{{ r.athlete_name }} <span class="muted">({{ r.country }}, {{ r.mix.SPRINT }} sprint)</span>{% if not loop.last %} &middot; {% endif %}{% endfor %}
+  </div>
+  <div class="muted" style="font-size:12px; margin-top:4px;">At most {{ sprint_cap }} results shorter than Olympic distance can count across the LA28 window.</div>
+</div>
+{% endif %}
+
+<div class="card" style="padding: 0; overflow-x: auto;">
+  <table>
+    <thead>
+      <tr>
+        <th style="text-align:center; width:60px;">Rank</th>
+        <th>Athlete</th>
+        <th>Country</th>
+        <th style="text-align:right">Points</th>
+        <th style="text-align:center">Change</th>
+        <th style="text-align:center" title="Results counting toward the score (best {{ max_per_part }} per 12-month part)">Counting</th>
+        <th style="text-align:center" title="Counting results at Olympic distance (1.5 / 40 / 10)">Olympic</th>
+        <th style="text-align:center" title="Counting results shorter than Olympic distance (max {{ sprint_cap }} across the window)">Sprint</th>
+        <th style="text-align:center" title="WTCS races and the Championship Finals">WTCS</th>
+        <th style="text-align:center" title="World Cups">WC</th>
+        <th style="text-align:center" title="Continental Championships and Games">Cont.</th>
+        <th style="text-align:right" title="Average points per counting result">Avg Pts</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for a in athletes %}
+      {% set m = a.mix %}
+      <tr style="cursor:pointer;" onclick="toggleBreakdown(this, {{ cat_id }}, {{ a.athlete_id }})">
+        <td style="text-align:center; font-weight:bold;">{{ a.rank_position }}</td>
+        <td>{{ a.athlete_name }}</td>
+        <td>{{ a.country or "—" }}</td>
+        <td style="text-align:right">{{ "{:,.0f}".format(a.points) if a.points else "—" }}</td>
+        <td style="text-align:center;">
+          {% if a.change is none %}&mdash;
+          {% elif a.change > 0 %}<span style="color:#16a34a;">&#x25B2; {{ a.change }}</span>
+          {% elif a.change < 0 %}<span style="color:#d93025;">&#x25BC; {{ a.change|abs }}</span>
+          {% else %}&mdash;{% endif %}
+        </td>
+        <td style="text-align:center; font-weight:700;">{{ m.counting or "—" }}</td>
+        {% if m.no_oly_flag %}
+        <td style="text-align:center; font-weight:700; color:#b91c1c; background:#fee2e2;"
+          title="{{ no_oly_min }}+ counting results but none at Olympic distance">0</td>
+        {% elif m.sprint_only %}
+        <td style="text-align:center; font-weight:700; color:#b45309;"
+          title="No Olympic-distance result counting yet">0</td>
+        {% else %}
+        <td style="text-align:center">{{ m.OLY or "—" }}</td>
+        {% endif %}
+        <td style="text-align:center;{% if m.SPRINT >= sprint_cap %} color:#b45309; font-weight:700;{% endif %}">{{ m.SPRINT or "—" }}</td>
+        <td style="text-align:center">{{ m.WTCS or "—" }}</td>
+        <td style="text-align:center">{{ m.WC or "—" }}</td>
+        <td style="text-align:center">{{ m.CONT or "—" }}</td>
+        <td style="text-align:right">{{ "{:,.0f}".format(m.avg_pts) if m.avg_pts else "—" }}</td>
+      </tr>
+      <tr id="detail-{{ a.athlete_id }}" style="display:none;">
+        <td colspan="12" style="padding:0;"></td>
+      </tr>
+      {% endfor %}
+
+      {% if not athletes %}
+      <tr>
+        <td colspan="12" style="text-align:center; padding:24px;" class="muted">No athletes found.</td>
+      </tr>
+      {% endif %}
+    </tbody>
+  </table>
+</div>
+
+{% if total_pages > 1 %}
+<div style="display:flex; justify-content:center; align-items:center; gap:12px; margin-top:12px;">
+  <button class="btn secondary" style="font-size:13px; padding:6px 12px;" {% if page <= 1 %}disabled{% endif %}
+    onclick="rankingGoToPage({{ page - 1 }})">Previous</button>
+  <span class="muted" style="font-size:13px;">Page {{ page }} of {{ total_pages }}</span>
+  <button class="btn secondary" style="font-size:13px; padding:6px 12px;" {% if page >= total_pages %}disabled{% endif %}
+    onclick="rankingGoToPage({{ page + 1 }})">Next</button>
+</div>
+{% endif %}
+
+<script>
+  function toggleBreakdown(row, catId, athleteId) {
+    var detailRow = document.getElementById('detail-' + athleteId);
+    var cell = detailRow.querySelector('td');
+    if (detailRow.style.display === 'none') {
+      detailRow.style.display = '';
+      if (!cell.innerHTML.trim()) {
+        htmx.ajax('GET', '/partials/rankings_breakdown/' + catId + '/' + athleteId, { target: cell, swap: 'innerHTML' });
+      }
+    } else {
+      detailRow.style.display = 'none';
+    }
+  }
+</script>

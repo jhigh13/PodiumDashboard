@@ -1,0 +1,52 @@
+{# Olympic Qualification breakdown: no drop-off or expiry, since results keep full value all window. #}
+<div style="background:#f8fafc; border:1px solid var(--border); border-radius:8px; padding:16px; margin:8px 0;">
+  <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+    <h4 style="margin:0; font-size:15px;">{{ athlete_name }}</h4>
+    <button class="btn secondary" style="font-size:12px; padding:4px 10px;"
+      onclick="this.closest('tr').style.display='none'">Close</button>
+  </div>
+  <p style="margin:0 0 10px; font-size:13px;">
+    <strong>{{ counting }}</strong> of {{ max_per_part }} counting results
+    &middot; <strong>{{ oly }}</strong> Olympic distance
+    &middot; <strong>{{ sprint }}</strong> sprint <span class="muted">(max {{ sprint_cap }} across the window)</span>
+    {% if avg_pts %}&middot; <strong>{{ "{:,.0f}".format(avg_pts) }}</strong> pts per counting result{% endif %}
+    {% if counting and not oly %}<span class="badge yellow" style="margin-left:6px;">No Olympic-distance result</span>{% endif %}
+  </p>
+
+  <div hx-get="/partials/rankings_rank_trend/{{ cat_id }}/{{ athlete_id }}" hx-trigger="load" hx-target="this" hx-swap="outerHTML">
+    <p class="muted" style="font-size:12px; text-align:center; padding:8px 0;">Loading rank trend…</p>
+  </div>
+
+  {% if events %}
+  <table style="font-size:13px; margin-top:8px;">
+    <thead>
+      <tr>
+        <th>Event</th>
+        <th style="text-align:center">Date</th>
+        <th style="text-align:center">Distance</th>
+        <th style="text-align:center">Type</th>
+        <th style="text-align:center">Position</th>
+        <th style="text-align:right">Points</th>
+        <th style="text-align:center">Status</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for e in events %}
+      <tr{% if e.included is false %} style="opacity:0.5"{% endif %}>
+        <td>{{ e.event_title or "—" }}</td>
+        <td style="text-align:center">{{ e.event_finish_date.strftime('%b %d, %Y') if e.event_finish_date else "—" }}</td>
+        <td style="text-align:center">{% if e.distance == "OLY" %}Olympic{% elif e.distance == "SPRINT" %}Sprint{% else %}<span class="muted">?</span>{% endif %}</td>
+        <td style="text-align:center">{{ {"WTCS": "WTCS", "WC": "World Cup", "CONT": "Continental"}.get(e.race_type, "Other") }}</td>
+        <td style="text-align:center">{{ e.position or "—" }}</td>
+        <td style="text-align:right">{{ "{:,.1f}".format(e.points) if e.points else "—" }}</td>
+        <td style="text-align:center">
+          {% if e.included is false %}<span class="badge gray">Excluded</span>{% else %}<span class="badge green">Counted</span>{% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted" style="text-align:center; font-size:13px;">No breakdown data available for this athlete.</p>
+  {% endif %}
+</div>
