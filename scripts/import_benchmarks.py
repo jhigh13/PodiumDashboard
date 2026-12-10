@@ -5,7 +5,8 @@ stops the whole import, so a file is loaded completely or not at all.
 Re-running the same file is safe: existing results are updated, not duplicated.
 
 CSV columns (header row required):
-    athlete     athlete name as in the dashboard, e.g. Braxton Legg
+    athlete     athlete name as in the dashboard, e.g. Braxton Legg, or an athlete id such as #46
+                (needed only when two athletes share a name)
     test_date   YYYY-MM-DD
     metric      a metric key (see --list-metrics)
     value       number, in the metric's unit

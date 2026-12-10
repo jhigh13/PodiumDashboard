@@ -21,7 +21,7 @@ from typing import Iterable
 from sqlalchemy import func, select
 
 from app.data.db import get_session
-from app.models.tables import Athlete, BenchmarkResult, WTODashboardAthleteMap
+from app.models.tables import Athlete, BenchmarkResult, Workout, WTODashboardAthleteMap
 
 # ---------------------------------------------------------------------------
 # Race demand, as derived in the Excel's "demand" sheets
@@ -433,33 +433,69 @@ def podium_athletes() -> list[dict]:
     """
     with get_session() as s:
         mapped = s.execute(
-            select(Athlete.id, Athlete.name)
+            select(Athlete.id, Athlete.name, WTODashboardAthleteMap.wto_athlete_id)
             .join(WTODashboardAthleteMap, WTODashboardAthleteMap.podium_athlete_id == Athlete.id)
         ).all()
         tests = dict(s.execute(
             select(BenchmarkResult.athlete_id, func.count(func.distinct(BenchmarkResult.test_date)))
             .group_by(BenchmarkResult.athlete_id)
         ).all())
-        extra_ids = set(tests) - {i for i, _ in mapped}
+        mapped_ids = [int(r[0]) for r in mapped]
+        last_workout = dict(s.execute(
+            select(Workout.athlete_id, func.max(Workout.date))
+            .where(Workout.athlete_id.in_(mapped_ids)).group_by(Workout.athlete_id)
+        ).all()) if mapped_ids else {}
+        kept = one_per_person(mapped, tests, last_workout)
+        extra_ids = set(tests) - {aid for aid, _ in kept}
         extra = s.execute(select(Athlete.id, Athlete.name).where(Athlete.id.in_(extra_ids))).all() if extra_ids else []
     seen: dict[int, dict] = {}
-    for aid, name in [*mapped, *extra]:
+    for aid, name in [*kept, *extra]:
         seen.setdefault(int(aid), {"id": int(aid), "name": display_name(name), "n_tests": int(tests.get(aid, 0))})
     return sorted(seen.values(), key=lambda a: a["name"].lower())
 
 
+def one_per_person(mapped, tests: dict, last_workout: dict) -> list[tuple[int, str]]:
+    """Keep one athlete row per World Triathlon athlete.
+
+    Someone with two TrainingPeaks accounts has two athlete rows mapped to the same
+    World Triathlon id. Keep the row with benchmark results, else the one with the most
+    recent workout, else the lowest id. ``mapped`` rows are (athlete id, name, WT id).
+    """
+    best: dict[tuple, tuple] = {}
+    for aid, name, wto_id in mapped:
+        aid = int(aid)
+        person = ("wt", wto_id) if wto_id is not None else ("athlete", aid)
+        rank = (tests.get(aid, 0), last_workout.get(aid) or date.min, -aid)
+        if person not in best or rank > best[person][0]:
+            best[person] = (rank, aid, name)
+    return [(aid, name) for _, aid, name in best.values()]
+
+
 def find_athlete(name: str) -> tuple[int, str]:
-    """Resolve an athlete by name (case-insensitive): Project Podium list first, then all athletes."""
-    want = " ".join((name or "").split()).lower()
-    for a in podium_athletes():
-        if a["name"].lower() == want:
-            return a["id"], a["name"]
-    with get_session() as s:
-        hits = s.execute(select(Athlete.id, Athlete.name).where(func.lower(Athlete.name) == want)).all()
+    """Resolve an athlete by id ("46" or "#46") or by name, ignoring case.
+
+    Names are looked up in the Project Podium list first, then among all athletes.
+    A name that matches more than one athlete is an error, never a guess.
+    """
+    text = " ".join((name or "").split())
+    if text.lstrip("#").isdigit():
+        athlete_id = int(text.lstrip("#"))
+        with get_session() as s:
+            a = s.get(Athlete, athlete_id)
+        if a is None:
+            raise LookupError(f"No athlete with id {athlete_id}.")
+        return athlete_id, display_name(a.name)
+    want = text.lower()
+    hits = [(a["id"], a["name"]) for a in podium_athletes() if a["name"].lower() == want]
+    if not hits:
+        with get_session() as s:
+            hits = [(int(i), display_name(n)) for i, n in
+                    s.execute(select(Athlete.id, Athlete.name).where(func.lower(Athlete.name) == want)).all()]
     if len(hits) == 1:
-        return int(hits[0][0]), display_name(hits[0][1])
+        return hits[0]
     if len(hits) > 1:
-        raise LookupError(f"More than one athlete is named {name!r}; use the athlete id instead.")
+        ids = ", ".join(f"#{i}" for i, _ in sorted(hits))
+        raise LookupError(f"More than one athlete is named {name!r} ({ids}); put the id in the athlete column instead.")
     raise LookupError(f"No athlete named {name!r}.")
 
 

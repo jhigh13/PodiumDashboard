@@ -121,6 +121,16 @@ def test_password_hashing():
     assert auth.hash_password("same") != auth.hash_password("same")     # salted
 
 
+def test_one_row_per_person_with_two_trainingpeaks_accounts():
+    # Same World Triathlon id 500 for athletes 46 and 47: keep the one with results,
+    # else the most recently active, else the lowest id. Athlete 9 has no WT id.
+    mapped = [(47, "Dup", 500), (46, "Dup", 500), (9, "Solo", None)]
+    recent = {46: date(2026, 9, 30), 47: date(2025, 9, 3)}
+    assert sorted(svc.one_per_person(mapped, {}, recent)) == [(9, "Solo"), (46, "Dup")]
+    assert sorted(svc.one_per_person(mapped, {47: 1}, recent)) == [(9, "Solo"), (47, "Dup")]
+    assert sorted(svc.one_per_person(mapped, {}, {})) == [(9, "Solo"), (46, "Dup")]
+
+
 def test_failed_login_throttle():
     auth.clear_failures("x@example.org")
     for _ in range(auth.MAX_FAILURES):
