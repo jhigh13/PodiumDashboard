@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+
+{% block brand %}Project Podium{% endblock %}
+{% block header_actions %}{% endblock %}
+
+{% block content %}
+<style>
+  .bm-login { max-width: 420px; margin: 40px auto; padding: 24px; }
+  .bm-login h1 { font-size: 22px; margin: 0 0 4px; }
+  .bm-login label { display: block; font-size: 14px; font-weight: 600; margin: 16px 0 6px; }
+  .bm-login input { width: 100%; box-sizing: border-box; font-size: 15px; padding: 10px; }
+  .bm-login .btn { width: 100%; margin-top: 20px; font-size: 15px; }
+  .bm-error { background: #fee2e2; border: 1px solid #fca5a5; color: #7f1d1d; padding: 10px 12px;
+              border-radius: 8px; font-size: 14px; margin-top: 14px; }
+</style>
+
+<div class="card bm-login">
+  <h1>LA28 performance benchmarks</h1>
+  <p class="muted" style="margin:0;">Sign in with the account your admin set up for you.</p>
+  {% if error %}<div class="bm-error" role="alert">{{ error }}</div>{% endif %}
+  <form method="post" action="/benchmarks/login">
+    <label for="bm-email">Email</label>
+    <input id="bm-email" name="email" type="email" autocomplete="username" value="{{ email }}" required autofocus>
+    <label for="bm-password">Password</label>
+    <input id="bm-password" name="password" type="password" autocomplete="current-password" required>
+    <button class="btn" type="submit">Sign in</button>
+  </form>
+  <p class="muted" style="font-size:13px; margin:16px 0 0;">Forgotten your password? Ask your admin to reset it.</p>
+</div>
+{% endblock %}

@@ -60,6 +60,7 @@ from app.webapp.routes_compare import register_compare_routes
 from app.webapp.routes_medals import register_medal_routes
 from app.webapp.routes_race_difficulty import register_race_difficulty_routes
 from app.webapp.routes_olympic_standard import register_olympic_standard_routes
+from app.webapp.routes_benchmarks import register_benchmark_routes
 
 
 templates = Jinja2Templates(directory="app/webapp/templates")
@@ -4656,6 +4657,7 @@ def create_app() -> FastAPI:
     register_medal_routes(app, templates)
     register_race_difficulty_routes(app, templates, require_coach=require_coach)
     register_olympic_standard_routes(app, templates, require_coach=require_coach)
+    register_benchmark_routes(app, templates)
 
     return app
 

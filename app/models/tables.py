@@ -324,3 +324,45 @@ class Job(Base):
     started_at = Column(DateTime(timezone=True))
     finished_at = Column(DateTime(timezone=True))
     heartbeat_at = Column(DateTime(timezone=True))
+
+
+class BenchmarkResult(Base):
+    """One athlete's value for one LA28 benchmark metric on one test date.
+
+    Metric keys and targets live in ``app/services/benchmarks.py``; this table
+    only stores what the test reports said.
+    """
+    __tablename__ = 'benchmark_results'
+    __table_args__ = (
+        UniqueConstraint('athlete_id', 'metric_key', 'test_date', name='uq_benchmark_result'),
+    )
+
+    id = Column(Integer, primary_key=True)
+    athlete_id = Column(Integer, ForeignKey('athletes.id', ondelete='CASCADE'), index=True, nullable=False)
+    metric_key = Column(String(64), index=True, nullable=False)
+    test_date = Column(Date, nullable=False)
+    value = Column(Float, nullable=False)
+    source = Column(String)        # e.g. "INSCYD bike test (PDF)"
+    note = Column(String)
+    entered_by = Column(String)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
+class PortalUser(Base):
+    """Email + password login for the Project Podium benchmark dashboard.
+
+    Separate from TrainingPeaks OAuth identities. Roles: admin / coach see every
+    Project Podium athlete; athlete sees only ``athlete_id``.
+    """
+    __tablename__ = 'portal_users'
+
+    id = Column(Integer, primary_key=True)
+    email = Column(String, unique=True, index=True, nullable=False)   # stored lower-case
+    name = Column(String)
+    password_hash = Column(String, nullable=False)
+    role = Column(String(20), nullable=False, default='coach')
+    athlete_id = Column(Integer, ForeignKey('athletes.id', ondelete='SET NULL'))
+    is_active = Column(Boolean, nullable=False, default=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+    last_login_at = Column(DateTime(timezone=True))

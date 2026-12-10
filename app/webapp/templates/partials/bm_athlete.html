@@ -1,0 +1,199 @@
+{# One athlete's benchmark panel. Styles live in benchmarks.html. #}
+<div class="bm-athlete-head">
+  <h2>{{ athlete.name }}</h2>
+  {% if report.has_data %}
+    <span class="muted">{{ report.test_dates|length }} test date{{ 's' if report.test_dates|length != 1 }} · latest {{ bm_date(report.latest_test) }}</span>
+  {% endif %}
+  {% if is_demo %}<span class="badge blue">Example data from the Excel template, not a real athlete</span>{% endif %}
+</div>
+
+{% if not report.has_data %}
+<div class="card">
+  <p style="margin:0 0 4px;">No benchmark results recorded for {{ athlete.name }} yet.</p>
+  <p class="muted" style="margin:0;">Results are added from their INSCYD and lab test reports.</p>
+</div>
+{% else %}
+
+<div class="card bm-summary">
+  <div>
+    <div class="bm-hero-label">Benchmarks achieved at latest test</div>
+    <div class="bm-hero-value">{{ report.achieved }}<span class="bm-hero-of"> of {{ report.total }}</span></div>
+    <div class="bm-hero-sub">
+      Best ever: {{ report.best_ever }} · Close (95–99%): {{ report.close }} · Not yet tested: {{ report.not_tested }}
+    </div>
+  </div>
+  <div class="bm-sports">
+    {% for s in report.sports %}
+    <div class="bm-sport">
+      <div class="bm-sport-label">{{ s.label }}</div>
+      <div class="bm-sport-value">{{ s.achieved }} / {{ s.total }}</div>
+      <div class="bm-meter" role="img" aria-label="{{ s.achieved }} of {{ s.total }} {{ s.label }} benchmarks achieved">
+        <span style="width: {{ (100 * s.achieved / s.total)|round(1) }}%"></span>
+      </div>
+      <div class="bm-sport-sub">best ever {{ s.best_ever }}{% if s.not_tested %} · {{ s.not_tested }} not tested{% endif %}</div>
+    </div>
+    {% endfor %}
+  </div>
+</div>
+
+<div class="card">
+  <h3>What to work on</h3>
+  <p class="bm-note">
+    Ranked by shortfall: the benchmark furthest below its target is #1. Achieved benchmarks follow, then any not yet tested.
+    The black tick on each bar marks 100%.
+  </p>
+  <div class="bm-scroll">
+  <table class="bm-table">
+    <thead>
+      <tr>
+        <th class="bm-num">#</th>
+        <th>Benchmark</th>
+        <th class="bm-num">Target</th>
+        <th class="bm-num">Latest</th>
+        <th>% of benchmark</th>
+        <th class="bm-num">To go</th>
+        <th class="bm-num">Since last test</th>
+        <th>Status</th>
+      </tr>
+    </thead>
+    <tbody>
+    {% for r in report.rows %}
+      {% set b = r.bench %}
+      <tr class="bm-{{ r.status }}">
+        <td class="bm-num bm-rank">{{ r.priority or '' }}</td>
+        <td><span class="bm-tag">{{ b.sport }}</span>{{ b.label }}<span class="bm-sub">{{ b.criterion }}</span></td>
+        <td class="bm-num">{{ '≥' if b.higher_is_better else '≤' }} {{ bm_value(b, b.target) }}</td>
+        <td class="bm-num">
+          {% if r.latest %}{{ bm_value(b, r.latest.value) }}
+            <span class="bm-sub">{{ bm_date(r.latest.test_date) }}{% if r.latest.derived %} · calculated{% endif %}</span>
+          {% else %}–{% endif %}
+        </td>
+        <td>
+          {% if r.score is not none %}
+          <div class="bm-pct">
+            <div class="bm-bar"><span class="fill {{ r.status }}" style="width: {{ ([r.score, 1.25]|min / 1.25 * 100)|round(1) }}%"></span><span class="tick"></span></div>
+            <span class="bm-pct-num">{{ '%.1f'|format(r.score * 100) }}%</span>
+          </div>
+          {% endif %}
+        </td>
+        <td class="bm-num">
+          {% if r.to_go is not none %}{{ bm_delta(b, r.to_go) }}
+          {% elif r.margin is not none and r.margin|round(b.decimals) == 0 %}<span class="muted">on target</span>
+          {% elif r.margin is not none %}<span class="muted">met by {{ bm_delta(b, r.margin, signed=False) }}</span>
+          {% else %}–{% endif %}
+        </td>
+        <td class="bm-num">
+          {% if not r.latest %}–
+          {% elif r.change is none %}<span class="muted">first test</span>
+          {% elif r.improved is none %}<span class="muted">no change</span>
+          {% elif r.improved %}<span class="bm-better">{{ bm_delta(b, r.change) }} · better</span>
+          {% else %}<span class="bm-worse">{{ bm_delta(b, r.change) }} · worse</span>{% endif %}
+        </td>
+        <td class="bm-status">
+          {% if r.status == 'achieved' %}<span class="badge green">✓ Achieved</span>
+          {% elif r.status == 'close' %}<span class="badge yellow">◑ Close</span>
+          {% elif r.status == 'gap' %}<span class="badge red">✕ Not yet</span>
+          {% else %}<span class="badge gray">No data</span>{% endif %}
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</div>
+
+<h3 style="margin: 8px 0 4px;">Progress over time</h3>
+<p class="bm-note" style="margin-bottom: 10px;">
+  Each line is one benchmark, as a % of its target at each test. The black line is the benchmark (100%).
+</p>
+<div class="bm-charts">
+  {% for c in report.charts %}
+  <div class="card">
+    <h3>{{ c.title }}</h3>
+    {% if c.has_data %}
+      <div id="bm-chart-{{ c.key }}" class="bm-chart" role="img" aria-label="{{ c.title }} benchmarks as % of target over time; values in the table below"></div>
+      {% if c.untested %}<p class="bm-foot">Not yet tested: {{ c.untested|join(', ') }}</p>{% endif %}
+    {% else %}
+      <p class="muted">No {{ c.title|lower }} results yet.</p>
+    {% endif %}
+  </div>
+  {% endfor %}
+</div>
+
+<details class="card bm-values">
+  <summary>All test values</summary>
+  {% for t in report.tables if t.dates %}
+  <h4>{{ t.title }}</h4>
+  <div class="bm-scroll">
+  <table>
+    <thead><tr><th>Benchmark</th><th class="bm-num">Target</th>{% for d in t.dates %}<th class="bm-num">{{ bm_date(d) }}</th>{% endfor %}</tr></thead>
+    <tbody>
+    {% for row in t.rows %}
+      <tr>
+        <td>{{ row.bench.label }}</td>
+        <td class="bm-num">{{ bm_value(row.bench, row.bench.target) }}</td>
+        {% for p in row.cells %}
+        <td class="bm-num">{% if p %}{{ bm_value(row.bench, p.value) }}<span class="bm-sub">{{ '%.1f'|format(p.score * 100) if p.score is not none else '–' }}%{% if p.derived %} · calc.{% endif %}</span>{% else %}<span class="muted">–</span>{% endif %}</td>
+        {% endfor %}
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% endfor %}
+</details>
+
+<p class="bm-foot">
+  Status: Achieved ≥ 100% · Close 95–99.9% · Not yet &lt; 95%.
+  Economy is VO2 at race pace as a % of the demand with standard economy
+  ({{ '%.1f'|format(swim_default_vo2) }} ml/min/kg swimming at 1:05.3 /100 m; {{ '%.1f'|format(run_default_vo2) }} ml/min/kg running at 2:50 /km).
+  It is calculated from the VO2 result when not entered directly (marked "calculated").
+</p>
+
+<script>
+(function () {
+  var charts = {{ charts_json|safe }};
+  // Validated categorical order (colour-blind safe on adjacent pairs); colour follows the benchmark.
+  var SLOTS = ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac'];
+  var INK = '#191919', INK2 = '#666666', GRID = '#e7e7e7', AXIS = '#c2c2c2', DAY = 86400000;
+  charts.forEach(function (c) {
+    var el = document.getElementById('bm-chart-' + c.key);
+    if (!el || !c.has_data) return;
+    var series = c.series.filter(function (s) { return s.x.length; });
+    var ys = [], xs = [];
+    series.forEach(function (s) {
+      s.y.forEach(function (v) { if (v !== null) ys.push(v); });
+      s.x.forEach(function (d) { xs.push(Date.parse(d)); });
+    });
+    var lo = Math.min(60, Math.floor((Math.min.apply(null, ys) - 5) / 10) * 10);
+    var hi = Math.max(120, Math.ceil((Math.max.apply(null, ys) + 5) / 10) * 10);
+    var x0 = Math.min.apply(null, xs), x1 = Math.max.apply(null, xs);
+    var pad = Math.max((x1 - x0) * 0.06, 20 * DAY);
+    var traces = series.map(function (s) {
+      return {
+        x: s.x, y: s.y, text: s.text, name: s.label, type: 'scatter', mode: 'lines+markers',
+        line: {color: SLOTS[s.slot], width: 2},
+        marker: {size: 9, color: SLOTS[s.slot], line: {color: '#ffffff', width: 2}},
+        hovertemplate: s.label + ': %{y:.1f}% (%{text})<extra></extra>'
+      };
+    });
+    Plotly.newPlot(el, traces, {
+      margin: {l: 52, r: 78, t: 8, b: 8},
+      font: {family: 'system-ui, -apple-system, "Segoe UI", sans-serif', size: 12, color: INK2},
+      paper_bgcolor: '#ffffff', plot_bgcolor: '#ffffff',
+      xaxis: {type: 'date', range: [new Date(x0 - pad).toISOString(), new Date(x1 + pad).toISOString()],
+              tickformat: '%b %Y', gridcolor: GRID, linecolor: AXIS, showline: true, zeroline: false,
+              fixedrange: true, automargin: true},
+      yaxis: {range: [lo, hi], ticksuffix: '%', gridcolor: GRID, zeroline: false, fixedrange: true, automargin: true},
+      shapes: [{type: 'line', xref: 'paper', x0: 0, x1: 1, y0: 100, y1: 100, line: {color: INK, width: 1.5}}],
+      // Label sits in the right margin so it never covers the latest test's markers.
+      annotations: [{xref: 'paper', x: 1, y: 100, xanchor: 'left', yanchor: 'middle', xshift: 6, showarrow: false,
+                     text: 'Benchmark', font: {size: 11, color: INK}}],
+      legend: {orientation: 'h', x: 0, y: -0.12, yanchor: 'top', font: {size: 12, color: INK}},
+      hovermode: 'x unified',
+      hoverlabel: {bgcolor: '#ffffff', bordercolor: AXIS, font: {color: INK}}
+    }, {displayModeBar: false, responsive: true});
+  });
+})();
+</script>
+{% endif %}

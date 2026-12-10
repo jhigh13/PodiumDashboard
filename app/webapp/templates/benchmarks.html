@@ -1,0 +1,109 @@
+{% extends "base.html" %}
+
+{% block brand %}Project Podium{% endblock %}
+
+{% block header_actions %}
+<div class="bm-user">
+  <span class="muted">{{ user.display }}</span>
+  <form method="post" action="/benchmarks/logout"><button class="btn secondary" type="submit">Sign out</button></form>
+</div>
+{% endblock %}
+
+{% block content %}
+<style>
+  .bm-user { display: flex; gap: 12px; align-items: center; font-size: 14px; }
+  .bm-head { display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: flex-end; justify-content: space-between; margin: 4px 0 16px; }
+  .bm-head h1 { font-size: 24px; margin: 0 0 4px; }
+  .bm-note { font-size: 13px; color: var(--muted); margin: 0; max-width: 92ch; }
+  .bm-picker label { display: block; font-size: 12px; font-weight: 650; color: var(--muted); margin-bottom: 4px; }
+  .bm-picker select { min-width: 300px; font-size: 15px; }
+  .bm-panel { transition: opacity .15s; }
+  .bm-panel.htmx-request { opacity: .55; }
+
+  .bm-athlete-head { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: baseline; margin: 0 0 12px; }
+  .bm-athlete-head h2 { margin: 0; font-size: 22px; }
+
+  .bm-summary { display: flex; flex-wrap: wrap; gap: 20px 48px; align-items: center; }
+  .bm-hero-label { font-size: 14px; color: var(--muted); font-weight: 600; }
+  .bm-hero-value { font-size: 56px; font-weight: 650; line-height: 1.05; color: #191919; }
+  .bm-hero-of { font-size: 24px; font-weight: 500; color: var(--muted); }
+  .bm-hero-sub { font-size: 13px; color: var(--muted); margin-top: 6px; }
+  .bm-sports { display: grid; grid-template-columns: repeat(3, minmax(120px, 1fr)); gap: 14px; flex: 1 1 420px; }
+  .bm-sport { border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; }
+  .bm-sport-label { font-size: 13px; font-weight: 650; color: var(--muted); }
+  .bm-sport-value { font-size: 26px; font-weight: 650; margin: 2px 0 8px; color: #191919; }
+  .bm-sport-sub { font-size: 12px; color: var(--muted); margin-top: 6px; }
+  .bm-meter { height: 8px; border-radius: 999px; background: #d3f0d8; overflow: hidden; }
+  .bm-meter span { display: block; height: 100%; background: #0aac23; border-radius: 999px; }
+
+  .card h3 { margin: 0 0 4px; font-size: 17px; }
+  .bm-scroll { overflow-x: auto; margin-top: 10px; }
+  .bm-table td, .bm-table th { vertical-align: middle; }
+  .bm-num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .bm-sub { display: block; font-size: 12px; color: var(--muted); margin-top: 2px; }
+  .bm-tag { display: inline-block; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em;
+            color: #334155; background: #eef1f5; border-radius: 4px; padding: 1px 6px; margin-right: 6px; vertical-align: 1px; }
+  .bm-rank { font-weight: 700; color: #191919; width: 28px; }
+  .bm-pct { display: flex; align-items: center; gap: 10px; min-width: 180px; }
+  .bm-bar { position: relative; flex: 1 1 110px; height: 8px; border-radius: 999px; background: #eef1f5; }
+  .bm-bar .fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 999px; }
+  .bm-bar .fill.achieved { background: #0aac23; }
+  .bm-bar .fill.close { background: #fbb315; }
+  .bm-bar .fill.gap { background: #dc3c3d; }
+  .bm-bar .tick { position: absolute; left: 80%; top: -4px; bottom: -4px; width: 2px; margin-left: -1px; background: #191919; border-radius: 1px; }
+  .bm-pct-num { font-variant-numeric: tabular-nums; min-width: 52px; text-align: right; }
+  .bm-better { color: #006c10; }
+  .bm-worse { color: #b42318; }
+  tr.bm-none td { color: var(--muted); }
+  .bm-status { white-space: nowrap; }
+
+  .bm-charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 500px), 1fr)); gap: 16px; margin-bottom: 16px; }
+  .bm-charts .card { margin: 0; }
+  .bm-chart { height: 360px; }
+
+  details.bm-values summary { cursor: pointer; font-weight: 650; }
+  .bm-values h4 { margin: 18px 0 6px; font-size: 14px; }
+  .bm-values td, .bm-values th { font-size: 13px; padding: 6px 8px; }
+  .bm-foot { font-size: 12px; color: var(--muted); margin: 6px 0 0; max-width: 110ch; }
+</style>
+
+<div class="bm-head">
+  <div>
+    <h1>LA28 performance benchmarks</h1>
+    <p class="bm-note">
+      Where each athlete stands against the swim, bike and run benchmarks that, met together, should make them
+      capable of winning gold. Every result is shown as a % of its benchmark: 100% means the benchmark is met.
+    </p>
+  </div>
+  {% if user.can_see_all and options %}
+  <div class="bm-picker">
+    <label for="bm-athlete">Athlete</label>
+    <select id="bm-athlete" name="athlete" hx-get="/partials/benchmarks/athlete" hx-target="#bm-panel"
+            hx-indicator="#bm-panel">
+      {% set tested = options | selectattr("n_tests") | rejectattr("key", "equalto", "demo") | list %}
+      {% set untested = options | rejectattr("n_tests") | list %}
+      {% if tested %}<optgroup label="With test results">
+        {% for o in tested %}<option value="{{ o.key }}" {% if o.key == selected %}selected{% endif %}>{{ o.name }}</option>{% endfor %}
+      </optgroup>{% endif %}
+      {% if untested %}<optgroup label="No results yet">
+        {% for o in untested %}<option value="{{ o.key }}" {% if o.key == selected %}selected{% endif %}>{{ o.name }}</option>{% endfor %}
+      </optgroup>{% endif %}
+      <optgroup label="Example">
+        {% for o in options if o.key == "demo" %}<option value="demo" {% if selected == "demo" %}selected{% endif %}>{{ o.name }}</option>{% endfor %}
+      </optgroup>
+    </select>
+  </div>
+  {% endif %}
+</div>
+
+<div id="bm-panel" class="bm-panel">
+  {% if report is defined %}
+    {% include "partials/bm_athlete.html" %}
+  {% else %}
+    <div class="card"><p class="muted" style="margin:0;">
+      {% if user.can_see_all %}No Project Podium athletes found.
+      {% else %}Your account isn't linked to an athlete yet. Ask your admin to link it.{% endif %}
+    </p></div>
+  {% endif %}
+</div>
+{% endblock %}

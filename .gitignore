@@ -52,3 +52,6 @@ htmlcov/
 
 # Logs
 *.log
+
+# Athlete benchmark results extracted from test reports (sensitive; the database is the source of truth)
+data/benchmarks/
